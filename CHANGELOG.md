@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Entries are generated from
 [Conventional Commits](https://www.conventionalcommits.org/) by release-please and reviewed by a human.
 
+## [0.6.5](https://github.com/Panacota96/rv-hashinv/compare/v0.6.4...v0.6.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **gui:** open links in the browser ([#41](https://github.com/Panacota96/rv-hashinv/issues/41)) ([57608fd](https://github.com/Panacota96/rv-hashinv/commit/57608fd1072e22e418930d0699a65bedd31f4d77))
+
 ## [0.6.4](https://github.com/Panacota96/rv-hashinv/compare/v0.6.3...v0.6.4) (2026-12-08)
 
 
