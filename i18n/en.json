@@ -413,7 +413,8 @@
         "case_id": {
           "meaning": "Adds the case reference to the reports. For a new case it is saved in case.json.",
           "input": "Enter an ID when creating a case. An existing case supplies its stored ID and rejects a different one.",
-          "required": "yes",
+          "required": "no",
+          "default": "Empty (needed only to create a case)",
           "validation": "A new case is refused without an ID. An existing case is refused if the supplied ID differs from the saved one."
         },
         "jurisdiction": {

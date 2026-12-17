@@ -413,7 +413,8 @@
         "case_id": {
           "meaning": "Añade la referencia del caso a los informes. En un caso nuevo se guarda en case.json.",
           "input": "Introduzca un ID al crear un caso. Un caso existente aporta su ID guardado y rechaza uno distinto.",
-          "required": "yes",
+          "required": "no",
+          "default": "Vacío (solo necesario para crear un caso)",
           "validation": "Se rechaza un caso nuevo sin identificador. Se rechaza un caso existente si el identificador introducido difiere del guardado."
         },
         "jurisdiction": {

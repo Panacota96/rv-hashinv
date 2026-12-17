@@ -73,7 +73,7 @@ fn registry_matches_the_gui_source() {
 
 #[test]
 fn required_fields_are_marked_in_every_language() {
-    let required_ids = ["evidence", "hashes", "out_dir", "case_id"];
+    let required_ids = ["evidence", "hashes", "out_dir"];
     for lang in LANGS {
         let mut h = help::Help::new(CATALOG, SCREENS);
         h.set_lang(lang);
