@@ -423,6 +423,8 @@ impl HashInvApp {
         Self::section_title(ui, self.state.tr("reports"));
         let tr = |k: &str| self.state.tr(k);
         let (l_browse, l_hint, l_all) = (tr("browse"), tr("case_hint"), tr("lang_all"));
+        // Browse buttons are drawn on Windows only.
+        let _ = &l_browse;
         let help = &self.help;
         let (l_lang, l_out, l_exam, l_case) = (
             help.field_label("main", "report_lang"),
@@ -515,6 +517,8 @@ impl HashInvApp {
         Self::section_title(ui, self.state.tr("trust"));
         let tr = |k: &str| self.state.tr(k);
         let (l_co, l_fr, l_browse, l_tsa) = (tr("jur_co"), tr("jur_fr"), tr("browse"), tr("tsa"));
+        // Browse buttons are drawn on Windows only.
+        let _ = &l_browse;
         let help = &self.help;
         let (l_jur, l_cert, l_pass) = (
             help.field_label("main", "jurisdiction"),
