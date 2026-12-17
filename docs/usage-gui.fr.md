@@ -8,6 +8,30 @@ sans pilote graphique (rendu logiciel).
 
 ![Fenêtre principale](images/gui-main.png)
 
+## Comment utiliser l'aide de l'application
+
+Sélectionnez **Mode d'emploi** à droite de la barre supérieure. Le panneau présente le but, les
+étapes, les champs, les boutons et les chemins de sortie de l'écran d'analyse. Les champs obligatoires
+portent un ` *`. Survolez un champ ou un bouton pour voir à quoi il sert. Sélectionnez **Fermer** ou
+appuyez sur Échap pour revenir au formulaire.
+
+**Ouvrir le guide** ouvre le [guide rapide](quick-guide.fr.md) installé dans la langue de l'interface
+si le fichier est présent. L'ouverture de l'aide, l'ouverture du guide et la fermeture de l'aide sont
+mises en attente pour le journal d'audit de la prochaine exécution
+(`ui_help_opened`, `ui_help_guide_opened`, `ui_help_closed`).
+
+```mermaid
+flowchart LR
+    B["Mode d'emploi (barre supérieure)"] --> P["Aide de l'écran d'analyse"]
+    P --> S["But et étapes"]
+    P --> F["Champs et boutons"]
+    P --> O["Journaux et rapports"]
+    P --> G["Ouvrir le guide"]
+    D["Données d'aide traduites"] --> P
+    D --> Q["Tableau des champs du guide rapide"]
+    D --> T["Infobulles et marques des champs obligatoires"]
+```
+
 ## Déroulement
 
 ```mermaid

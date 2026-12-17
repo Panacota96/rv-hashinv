@@ -69,6 +69,69 @@ Les sélecteurs (algorithmes d'empreinte, langue des rapports, langue de l'inter
 consignés : `ui_hash_selection_changed`, `ui_language_changed`, `ui_interface_language_changed` et
 `ui_jurisdiction_changed`.
 
+## Aide dans l'application
+
+**Mode d'emploi** ouvre l'aide. Sélectionnez **Fermer** ou appuyez sur Échap pour revenir au formulaire. Sélectionnez **Ouvrir le guide** pour ouvrir le guide rapide installé.
+
+<!-- help:begin (generated from i18n help data: do not edit by hand) -->
+
+### RV HashInv
+
+Dresse un inventaire des fichiers et des dossiers en calculant leurs empreintes, en identifiant les types de fichiers d'après leurs octets et en signalant des anomalies comme les extensions incohérentes. Dans un dossier d'affaire, l'application enregistre les éléments dont les empreintes ont été calculées et signale un chemin enregistré si les nouvelles empreintes diffèrent des empreintes enregistrées.
+
+1. Ajoutez des fichiers ou des dossiers à l'aide des sélecteurs Windows, saisissez un chemin et appuyez sur Entrée ou sur Ajouter le chemin, ou déposez des fichiers dans la fenêtre.
+2. Pour travailler dans une affaire, renseignez Dossier de l'affaire. Renseignez Référence du dossier pour créer une affaire. Si l'affaire existe déjà et que la liste est vide, l'application examine les chemins du registre.
+3. Sélectionnez un ou deux algorithmes de hachage, puis vérifiez la langue des rapports, le dossier de sortie, le nom de l'examinateur et la référence de l'affaire.
+4. Choisissez la fiche de chaîne de conservation et réglez l'horodatage. Pour demander la signature des PDF, sélectionnez un fichier PKCS#12 et saisissez son mot de passe s'il en a un.
+5. Cliquez sur Lancer l'analyse. Suivez la progression et consultez le rapport statistique et les avertissements. Annuler demande l'arrêt de l'analyse. L'application produit des rapports partiels si elle termine l'écriture des résultats.
+
+| Champ (tel qu'affiché) | Ce qu'il signifie | Obligatoire ? | Quoi saisir | Invalide si |
+| --- | --- | --- | --- | --- |
+| **Langue de l'interface** | Change la langue de la fenêtre et de l'aide, indépendamment de celle des rapports. | Facultatif (par défaut : English) | Choisissez English, Español ou Français. | - |
+| **1. Éléments de preuve** | Fichiers et dossiers à examiner. Si un dossier d'affaire est renseigné et que la liste est vide, l'application utilise les chemins du registre. | Obligatoire | Ajoutez des fichiers ou des dossiers à la liste, ou renseignez un dossier d'affaire. | Sans dossier d'affaire, une liste vide désactive Lancer l'analyse. Si le registre de l'affaire est vide, ajoutez au moins un élément. Un chemin inaccessible ou non pris en charge provoque une erreur à la collecte des entrées. |
+| **Ajouter des fichiers…** | Ajoute les fichiers sélectionnés à la liste des éléments. | Bouton | Sous Windows, choisissez un ou plusieurs fichiers dans le sélecteur. | - |
+| **Ajouter un dossier…** | Ajoute le dossier sélectionné à la liste des éléments. | Bouton | Sous Windows, choisissez un dossier dans le sélecteur. | - |
+| **…ou saisissez / collez un chemin puis Entrée** | Permet de saisir ou de coller le chemin d'un fichier ou d'un dossier. | Facultatif (par défaut : Vide) | Saisissez un chemin, puis appuyez sur Entrée ou cliquez sur Ajouter le chemin. | - |
+| **Ajouter le chemin** | Ajoute le chemin saisi à la liste des éléments. | Bouton | Cliquez après avoir saisi un chemin. Si le champ est vide, le bouton est sans effet. | - |
+| **x** | Retire une entrée de la liste sans supprimer le fichier ni le dossier. | Bouton | Cliquez sur le x à côté de l'entrée. | - |
+| **Inclure les sous-dossiers** | Inclut les sous-dossiers lors de la collecte des fichiers dans un dossier d'entrée. | Facultatif (par défaut : Cochée) | Cochez la case pour inclure les sous-dossiers. Décochez-la pour vous limiter aux fichiers du premier niveau. | - |
+| **Dossier de l'affaire** | Rattache l'exécution à une affaire et fixe l'emplacement de sortie. RV Hub peut renseigner ce champ. | Facultatif (par défaut : Vide) | Saisissez un chemin et quittez le champ pour l'appliquer, ou utilisez Parcourir sous Windows. Pour une nouvelle affaire, renseignez aussi Référence du dossier. | Une nouvelle affaire exige un identifiant. Une affaire existante est refusée si son journal ou son registre est invalide, ou si l'identifiant saisi diffère de celui enregistré. |
+| **Parcourir…** | Ouvre le sélecteur du dossier d'affaire. | Bouton | Sous Windows, sélectionnez un dossier. | - |
+| **2. Algorithmes d'empreinte (1 ou 2)** | Définit les empreintes à calculer pour chaque fichier. Dans une affaire, l'application peut ajouter ou remplacer un algorithme pour comparer les empreintes avec celles du registre. | Obligatoire | Sélectionnez un ou deux algorithmes. La case sha256 est cochée au démarrage. | La dernière case cochée ne peut pas être décochée. Lorsque deux cases sont cochées, les autres sont désactivées. |
+| **md5** | Calcule l'empreinte md5 de chaque fichier. | Facultatif (par défaut : Décochée) | Cochez ou décochez la case dans la limite d'un ou deux algorithmes. | - |
+| **sha1** | Calcule l'empreinte sha1 de chaque fichier. | Facultatif (par défaut : Décochée) | Cochez ou décochez la case dans la limite d'un ou deux algorithmes. | - |
+| **sha256** | Calcule l'empreinte sha256 de chaque fichier. | Facultatif (par défaut : Cochée) | Cochez ou décochez la case dans la limite d'un ou deux algorithmes. | - |
+| **sha512** | Calcule l'empreinte sha512 de chaque fichier. | Facultatif (par défaut : Décochée) | Cochez ou décochez la case dans la limite d'un ou deux algorithmes. | - |
+| **sha3-256** | Calcule l'empreinte sha3-256 de chaque fichier. | Facultatif (par défaut : Décochée) | Cochez ou décochez la case dans la limite d'un ou deux algorithmes. | - |
+| **blake3** | Calcule l'empreinte blake3 de chaque fichier. | Facultatif (par défaut : Décochée) | Cochez ou décochez la case dans la limite d'un ou deux algorithmes. | - |
+| **Langue des rapports** | Détermine les langues des statistiques, des analyses techniques et des synthèses. La fiche de chaîne de conservation suit la juridiction. | Facultatif (par défaut : English) | Choisissez English, Español, Français ou Les trois (EN + ES + FR). | - |
+| **Dossier de sortie** | Indique où écrire les journaux et les rapports. Si un dossier d'affaire est renseigné, l'application remplit et verrouille ce champ. | Obligatoire | Sans affaire, saisissez ou sélectionnez un dossier accessible en écriture. La valeur initiale est rakvor-out. | Sans dossier d'affaire, un chemin vide désactive Lancer l'analyse. L'exécution échoue si le dossier n'est pas accessible en écriture. |
+| **Parcourir…** | Ouvre le sélecteur du dossier de sortie pour une exécution hors affaire. | Bouton | Sous Windows, sélectionnez un dossier. Le bouton est masqué lorsqu'un dossier d'affaire est renseigné. | - |
+| **Expert** | Identifie l'examinateur dans le journal d'audit et les rapports. | Facultatif (par défaut : Nom d'utilisateur du système) | Saisissez un nom. Si le champ est vide, l'application reprend le nom d'utilisateur du système. | - |
+| **Référence du dossier** | Ajoute la référence de l'affaire aux rapports. Pour une nouvelle affaire, elle est enregistrée dans case.json. | Facultatif (par défaut : Vide (nécessaire uniquement pour créer une affaire)) | Saisissez un identifiant pour créer une affaire. Une affaire existante fournit son identifiant enregistré et refuse un identifiant différent. | Une nouvelle affaire est refusée sans identifiant. Une affaire existante est refusée si l'identifiant saisi diffère de celui enregistré. |
+| **Fiche de possession** | Sélectionne la fiche de chaîne de conservation. Pour la Colombie, elle est produite en espagnol et en anglais. Pour la France, elle est produite en français et en anglais. Une affaire existante utilise sa juridiction enregistrée. | Facultatif (par défaut : Colombie (Fiscalía)) | Choisissez Colombie (Fiscalía) ou France (scellé). | - |
+| **Horodatage de confiance** | Demande un horodatage RFC 3161 de la dernière empreinte de la chaîne d'audit après les rapports par élément et avant le rapport statistique. | Facultatif (par défaut : Cochée) | Cochez la case pour demander l'horodatage. Décochez-la pour omettre la requête. | - |
+| **Adresse de la TSA** | Indique l'adresse à laquelle envoyer la requête d'horodatage. En cas d'échec de la requête, l'horodatage reste en attente et l'exécution peut se poursuivre. | Facultatif (par défaut : http://timestamp.digicert.com) | Saisissez l'adresse HTTP ou HTTPS d'une autorité d'horodatage. Une adresse vide ou un schéma non pris en charge laisse l'horodatage en attente. Le champ est modifiable si l'horodatage est activé. | - |
+| **Certificat de signature (.p12/.pfx)** | Désigne le fichier PKCS#12 à utiliser pour signer les PDF générés. | Facultatif (par défaut : Vide (PDF non signés)) | Saisissez le chemin du fichier ou utilisez Parcourir sous Windows. L'application refuse un chemin qui ne mène pas à un fichier. | - |
+| **Parcourir…** | Ouvre le sélecteur du fichier de signature PKCS#12. | Bouton | Sous Windows, sélectionnez un fichier .p12 ou .pfx. | - |
+| **Mot de passe du certificat** | Permet d'ouvrir le fichier PKCS#12. Le mot de passe reste en mémoire et ne figure jamais dans les journaux. | Facultatif (par défaut : Vide) | Saisissez le mot de passe du fichier s'il en a un. L'exécution échoue si le fichier ne peut pas être ouvert. | - |
+| **Lancer l'analyse** | Lance l'analyse. La liste des éléments et les paramètres de l'exécution sont verrouillés pendant le traitement. | Bouton | Cliquez après avoir renseigné un dossier d'affaire ou ajouté au moins un élément et renseigné un dossier de sortie. D'autres contrôles ont lieu après le clic. | - |
+| **Annuler** | Demande l'arrêt du calcul des empreintes entre deux fichiers ou blocs. Si l'étape d'écriture des résultats aboutit, l'application produit des rapports partiels à partir des résultats disponibles. | Bouton | Cliquez pendant l'exécution. | - |
+| **ID des éléments** | Affiche les identifiants des éléments de l'affaire et le statut enregistré pour les éléments de la liste. | Facultatif (par défaut : Dépliée) | Cliquez sur le titre pour déplier ou replier la liste lorsque les résultats de l'affaire sont disponibles. | - |
+| **Ouvrir le rapport** | Ouvre le rapport statistique HTML dans la première langue de rapport sélectionnée. | Bouton | Cliquez lorsque les résultats d'une exécution terminée ou annulée sont affichés. | - |
+| **Ouvrir le dossier des journaux** | Ouvre le dossier des journaux de l'exécution. | Bouton | Cliquez lorsque les résultats d'une exécution terminée ou annulée sont affichés. | - |
+| **Avertissements** | Liste les avertissements de l'exécution, notamment l'échec éventuel de la requête d'horodatage. | Facultatif (par défaut : Repliée) | Cliquez sur le titre pour déplier ou replier la liste lorsque des avertissements sont présents. | - |
+
+Ce qu'il écrit et affiche:
+
+- Sans affaire, &lt;OUT&gt;/logs/&lt;RUN-ID&gt;/ contient audit.jsonl, audit.log, hashes.csv et environment.json. &lt;OUT&gt;/reports/&lt;RUN-ID&gt;/ contient statistics.json et statistics.&lt;LANG&gt;.html et statistics.&lt;LANG&gt;.pdf. Chaque élément traité a un sous-dossier items/&lt;INDEX&gt;-&lt;FILENAME&gt;/ contenant technical.json, summary.json, custody.json et les fichiers .&lt;LANG&gt;.html et .&lt;LANG&gt;.pdf correspondants. Les statistiques, les analyses techniques et les synthèses utilisent les langues de rapport sélectionnées. Les fiches de chaîne de conservation utilisent les langues de la juridiction.
+- Avec une affaire, ces fichiers sont écrits dans logs/ et reports/ sous &lt;CASE&gt;/runs/rv-hashinv/&lt;RUN-ID&gt;/. L'affaire contient case.json et case-log.jsonl. L'enregistrement d'éléments écrit evidence/registry.json et evidence/registry.csv.
+- Si l'horodatage RFC 3161 aboutit, timestamp-&lt;SEQ&gt;.tsr et timestamp-&lt;SEQ&gt;.json sont écrits dans le dossier des journaux. Le numéro de séquence est complété par des zéros pour atteindre au moins cinq chiffres. Si la requête échoue, l'application consigne l'horodatage comme étant en attente et affiche un avertissement.
+- La fenêtre indique la progression, les temps de traitement, le nombre de fichiers et d'erreurs, les constats par gravité, les identifiants des éléments de l'affaire s'ils sont disponibles, et les avertissements. Les actions liées à l'aide rejoignent les autres actions de l'interface dans le préambule du journal d'audit de la prochaine exécution.
+
+L'application lit les fichiers de preuve sans les modifier. Les constats décrivent les observations sur les octets lus et les empreintes comparées. Si la vérification du journal réussit, elle n'a détecté aucune entrée modifiée, supprimée ni réordonnée. Pour détecter une troncature ou une réécriture intégrale, il faut un point d'ancrage externe.
+<!-- help:end -->
+
 ## Tâche 1 : analyser un fichier ou un dossier
 
 1. Vérifiez une fois le programme sur ce poste : `rv-hashinv self-test` doit afficher `PASS` pour chaque algorithme
@@ -177,12 +240,12 @@ par exemple un dossier qui appartient à une autre affaire.
 
 **Ce qu'il écrit :** rien. Il se contente de lire.
 
-**Comment lire le résultat :** `OK` (code de sortie 0) signifie qu'aucune entrée n'a été modifiée, supprimée ni
-réordonnée, que chaque jeton d'horodatage correspond, et que chaque rapport, `hashes.csv` et `environment.json` ont
-toujours l'empreinte consignée dans le journal. `BROKEN` (code de sortie 3) liste un problème par ligne. La ligne
-`truncation` indique ce qui prouve que le journal est complet ; sans horodatage ni trace dans l'affaire, la
-suppression des dernières entrées ne peut pas être détectée. La révocation du certificat de la TSA n'est jamais
-vérifiée.
+**Comment lire le résultat :** `OK` (code de sortie 0) indique que la vérification n'a détecté aucune entrée modifiée,
+supprimée ni réordonnée. Les jetons d'horodatage vérifiés et les empreintes des fichiers de sortie contrôlés
+correspondent aux valeurs consignées. `BROKEN` (code de sortie 3) liste un problème par ligne. La ligne `truncation`
+indique jusqu'à quelle entrée le journal est couvert. Il faut un point d'ancrage externe pour détecter une
+troncature ou une réécriture intégrale, par exemple une empreinte conservée séparément. La révocation du
+certificat de la TSA n'est jamais vérifiée.
 
 ## Tâche 4 : vérifier une affaire entière
 
