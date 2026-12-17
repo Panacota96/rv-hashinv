@@ -550,6 +550,8 @@ fn every_gui_string_is_used_by_the_gui() {
         "src/gui/src/app.rs",
         "src/gui/src/state.rs",
         "src/gui/src/main.rs",
+        // Field captions are drawn through the help registry (help.field_label).
+        "src/gui/src/help_fields.rs",
     ]
     .iter()
     .map(|p| read(p))

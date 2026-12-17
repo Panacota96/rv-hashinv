@@ -64,6 +64,69 @@ trusted list; the default address (DigiCert) is not one.
 The selectors (hash algorithms, report language, interface language, custody form) are recorded too:
 `ui_hash_selection_changed`, `ui_language_changed`, `ui_interface_language_changed` and `ui_jurisdiction_changed`.
 
+## In-app help
+
+**How to use** opens the help. Select **Close** or press Escape to return to the form. Select **Open the guide** to open the installed quick guide.
+
+<!-- help:begin (generated from i18n help data: do not edit by hand) -->
+
+### RV HashInv
+
+Inventory files and folders by computing hashes, identifying file types from their bytes, and reporting anomalies such as extension mismatches. In a case folder, the app registers hashed items and flags a registered path if its newly computed hashes differ from the recorded hashes.
+
+1. Add files or folders using the Windows pickers, by typing a path and pressing Enter or Add path, or by dropping files onto the window.
+2. To work in a case, fill in Case folder. Enter a Case ID to create a case. In an existing case, leaving the input list empty reviews the registered paths.
+3. Select one or two hash algorithms, then check the report language, output folder, examiner and case reference.
+4. Choose the custody form and timestamp settings. To request PDF signing, select a PKCS#12 file and provide its password if it has one.
+5. Click Start review. Follow the progress and read the statistics report and the warnings. Cancel requests a stop and the app writes partial reports if it completes the output stage.
+
+| Field (as shown) | What it means | Required? | What to enter | Invalid when |
+| --- | --- | --- | --- | --- |
+| **Interface language** | Changes window labels and help independently of the report language. | Optional (default: English) | Choose English, Español or Français. | - |
+| **1. Evidence** | Files and folders to review. A case run with an empty list uses the paths already in the registry. | Required | Add files or folders to the list, or supply a case folder. | Without a case folder, an empty list disables Start review. An empty case registry still needs at least one input. An inaccessible or unsupported path fails when the app collects the inputs. |
+| **Add files…** | Adds selected files to the evidence list. | Button | On Windows, choose one or more files in the picker. | - |
+| **Add folder…** | Adds a selected folder to the evidence list. | Button | On Windows, choose a folder in the picker. | - |
+| **…or type / paste a path and press Enter** | Takes a typed or pasted file or folder path. | Optional (default: Empty) | Enter one path, then press Enter or click Add path. | - |
+| **Add path** | Adds the path in the text box to the evidence list. | Button | Click after entering a path. Blank input has no effect. | - |
+| **x** | Removes one entry from the list without deleting the file or folder. | Button | Click x next to the entry. | - |
+| **Include subfolders** | Includes nested folders when collecting files from an input folder. | Optional (default: Ticked) | Tick to include subfolders. Clear to collect only files directly in the folder. | - |
+| **Case folder** | Uses a case folder for the run and locks the output location. RV Hub can prefill it. | Optional (default: Empty) | Type a folder path and leave the field to apply it, or use Browse on Windows. A new case also needs a Case ID. | A new case needs a Case ID. An existing case with an invalid log, registry, or conflicting Case ID is rejected. |
+| **Browse…** | Opens the picker for the case folder. | Button | On Windows, select a folder. | - |
+| **2. Hash algorithms (choose 1 or 2)** | Sets the hashes to compute per file. A case run may add or substitute an algorithm to compare with registered hashes. | Required | Select one or two. sha256 is selected initially. | The last selected box cannot be cleared. With two selected, the other boxes are disabled. |
+| **md5** | Computes the md5 hash for each file. | Optional (default: Unticked) | Tick or clear within the one- or two-algorithm limit. | - |
+| **sha1** | Computes the sha1 hash for each file. | Optional (default: Unticked) | Tick or clear within the one- or two-algorithm limit. | - |
+| **sha256** | Computes the sha256 hash for each file. | Optional (default: Ticked) | Tick or clear within the one- or two-algorithm limit. | - |
+| **sha512** | Computes the sha512 hash for each file. | Optional (default: Unticked) | Tick or clear within the one- or two-algorithm limit. | - |
+| **sha3-256** | Computes the sha3-256 hash for each file. | Optional (default: Unticked) | Tick or clear within the one- or two-algorithm limit. | - |
+| **blake3** | Computes the blake3 hash for each file. | Optional (default: Unticked) | Tick or clear within the one- or two-algorithm limit. | - |
+| **Report language** | Selects the languages of the statistics, technical reviews and summaries. The custody form follows the jurisdiction. | Optional (default: English) | Choose English, Español, Français or All three (EN + ES + FR). | - |
+| **Output folder** | Sets where the run writes its logs and reports. With a case folder, the app fills and locks this field. | Required | Without a case, enter or browse to a writable folder. The initial value is rakvor-out. | Without a case, an empty path disables Start review. An unwritable path fails during the run. |
+| **Browse…** | Opens the picker for the output folder of a standalone run. | Button | On Windows, select a folder. The button is hidden when a case folder is set. | - |
+| **Examiner** | Names the examiner in the audit log and reports. | Optional (default: Operating-system user) | Enter a name. Clearing it restores the operating-system user for the run. | - |
+| **Case ID** | Adds the case reference to the reports. For a new case it is saved in case.json. | Required | Enter an ID when creating a case. An existing case supplies its stored ID and rejects a different one. | A new case is refused without an ID. An existing case is refused if the supplied ID differs from the saved one. |
+| **Custody form** | Selects the custody form. Colombia produces Spanish and English. France produces French and English. An existing case uses its saved jurisdiction. | Optional (default: Colombia (Fiscalía)) | Choose Colombia (Fiscalía) or France (scellé). | - |
+| **Trusted timestamp** | Requests an RFC 3161 timestamp for the audit chain head after the per-item reports, before the statistics report. | Optional (default: Ticked) | Tick to request a timestamp. Clear to skip the request. | - |
+| **TSA address** | Sets the address for the timestamp request. A failed request leaves the timestamp pending and the run can continue. | Optional (default: http://timestamp.digicert.com) | Enter the HTTP or HTTPS address of a timestamping authority. An empty address or an unsupported scheme leaves the timestamp pending. The field is editable when timestamping is enabled. | - |
+| **Signing certificate (.p12/.pfx)** | Supplies a PKCS#12 file for signing the generated PDFs. | Optional (default: Empty (unsigned PDFs)) | Enter the file path or use Browse on Windows. The app rejects a path that does not point to a file. | - |
+| **Browse…** | Opens the picker for a PKCS#12 signing file. | Button | On Windows, select a .p12 or .pfx file. | - |
+| **Certificate password** | Unlocks the PKCS#12 file. The password stays in memory and is never logged. | Optional (default: Empty) | Enter the file's password if it has one. The run fails if the file cannot be opened. | - |
+| **Start review** | Starts the review. The evidence and run settings are locked while it runs. | Button | Click once there is a case folder or both an evidence entry and a nonblank output folder. Further validation takes place after clicking. | - |
+| **Cancel** | Requests a stop between files or chunks during hashing. If the output stage succeeds, the app writes partial reports from the available results. | Button | Click while the run is in progress. | - |
+| **Evidence IDs** | Shows the case evidence IDs and the recorded status for the listed items. | Optional (default: Expanded) | Click the heading to expand or collapse it when case results are available. | - |
+| **Open report** | Opens the HTML statistics report for the first selected report language. | Button | Click when a completed or cancelled run shows its results. | - |
+| **Open log folder** | Opens the run's log folder. | Button | Click when a completed or cancelled run shows its results. | - |
+| **Warnings** | Lists warnings from the run, including a failed timestamp request. | Optional (default: Collapsed) | Click the heading to expand or collapse it when warnings are present. | - |
+
+What it writes and shows:
+
+- Without a case, &lt;OUT&gt;/logs/&lt;RUN-ID&gt;/ holds audit.jsonl, audit.log, hashes.csv and environment.json. &lt;OUT&gt;/reports/&lt;RUN-ID&gt;/ holds statistics.json and statistics.&lt;LANG&gt;.html and statistics.&lt;LANG&gt;.pdf. Each processed item has an items/&lt;INDEX&gt;-&lt;FILENAME&gt;/ subfolder with technical.json, summary.json, custody.json and the corresponding .&lt;LANG&gt;.html and .&lt;LANG&gt;.pdf files. Statistics, technical reviews and summaries use the selected report languages. Custody forms use the jurisdiction's languages.
+- With a case, those files go into logs/ and reports/ under &lt;CASE&gt;/runs/rv-hashinv/&lt;RUN-ID&gt;/. The case holds case.json and case-log.jsonl. Registering items writes evidence/registry.json and evidence/registry.csv.
+- If the RFC 3161 timestamp succeeds, timestamp-&lt;SEQ&gt;.tsr and timestamp-&lt;SEQ&gt;.json are written in the log folder. The sequence number is padded to at least five digits. If the request fails, the app records the timestamp as pending and shows a warning.
+- The window shows progress, timing, file and error counts, findings by severity, case evidence IDs when available, and warnings. Help actions join the GUI actions queued for the next run's audit preamble.
+
+The app reads evidence files without modifying them. Findings describe observations about the bytes read and the hashes compared. When audit verification succeeds, it found no edited, deleted or reordered entry. Detecting truncation or a full rewrite requires an outside anchor.
+<!-- help:end -->
+
 ## Task 1: Scan a file or a folder
 
 1. Check the build once on this PC: `rv-hashinv self-test` must print `PASS` for every algorithm (exit code 0).
@@ -168,11 +231,11 @@ error, for example a folder that belongs to another case.
 
 **What it writes:** nothing. It only reads.
 
-**How to read the result:** `OK` (exit code 0) means that no entry was edited, deleted or re-ordered, that each
-timestamp token matches, and that each report, `hashes.csv` and `environment.json` still has the digest the log
-recorded. `BROKEN` (exit code 3) lists one problem per line. The `truncation` line says what proves the log is
-complete; with neither a timestamp nor a case record, removed final entries cannot be detected. Revocation of the
-TSA certificate is never checked.
+**How to read the result:** `OK` (exit code 0) means verification found no edited, deleted or reordered entry.
+The timestamp tokens and output files that verification checked match the recorded values. `BROKEN` (exit code 3)
+lists one problem per line. The `truncation` line indicates how far the log is covered. Detecting truncation or
+a full rewrite requires an outside anchor, such as a separately retained digest. Revocation of the TSA
+certificate is never checked.
 
 ## Task 4: Verify a whole case
 
