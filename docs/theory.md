@@ -9,6 +9,8 @@
 
 # Theory of operation
 
+[Developer walkthrough](architecture.md#developer-walkthrough) · [Build and test](development.md)
+
 This page explains **why** each step of RV HashInv works, at two levels:
 
 - **[Part A — For clients, lawyers and judges](#part-a--for-clients-lawyers-and-judges)**: plain language,
@@ -221,6 +223,25 @@ nothing. Every report prints these limitations:
 
 # Part B — For examiners and opposing experts
 
+## How to interpret a run record
+
+**Can the log be intact while a report has changed?** Yes. The log records a digest of the
+report. Editing a separate HTML file leaves that recorded value unchanged. [outputs.rs](../src/core/src/outputs.rs)
+checks the recorded path stays inside the run and uses [hash.rs](../src/core/src/hash.rs) to compare
+the current bytes with the recorded value. A missing file leaves nothing to compare. A mismatch
+establishes a discrepancy but cannot tell us who changed the file or why.
+
+**Which time and version should I cite?** [time.rs](../src/core/src/time.rs) formats run times.
+A machine clock can be wrong. Keep that time distinct from a time reported by a source and from any
+independently verified timestamp. Use [env.rs](../src/core/src/env.rs) to identify the environment
+of the run. [update.rs](../src/core/src/update.rs) can tell you a newer release is available today.
+That check cannot reconstruct which version generated an earlier result.
+
+**Where should I investigate a wording difference?** Start with the structured value and its
+parameters. [events.rs](../src/core/src/events.rs) defines what front-ends can receive during a run.
+[i18n.rs](../src/core/src/i18n.rs) provides localized wording. Compare the underlying values before
+treating different translations or progress messages as different observations.
+
 ## B1 Source map and constants
 
 | Process | Implementation | Key constants (value in this commit) |
@@ -288,6 +309,33 @@ Ordering facts an opposing expert may test:
   `run_finished` (both are written after it; see [B8](#b8-rfc-3161-trusted-timestamp)).
 - A wrong certificate password stops the run (`run_failed`) before any evidence byte is read.
 <!-- /forge:domain -->
+
+### Connecting an intake to an RV Triage collection
+
+A digest computed today identifies the bytes seen today. To assess continuity since collection,
+HashInv needs a second observation from the collecting machine. For a package whose manifest format
+is `rakvor.triage-manifest/1`, [collection.rs](../src/core/src/collection.rs) looks for the matching
+audit log. Keep both paths together under the same output root.
+
+```text
+reports/<run-id>/package/manifest.json
+logs/<run-id>/audit.jsonl
+```
+
+The `collection_linked` event connects the intake to the collection. Read the log state before
+interpreting the item comparison.
+
+| Log state | What the comparison can use |
+| --- | --- |
+| `intact` | Recorded digests are available for comparison. |
+| `problems` | The chain holds but other checks raised problems. Inspect each problem even if a file matches. |
+| `chain_broken` or `missing` | The item receives `COLLECTION_LOG_UNVERIFIED` (medium). Continuity remains unknown. |
+
+For a usable log, `check_item` looks up the normalized path. An absent path returns `NotInCollection`
+without a mismatch finding. A differing digest produces `COLLECTION_DIGEST_MISMATCH` (high).
+If the algorithm sets do not overlap, the tool attempts another read with a collection algorithm.
+A match supports continuity of the recorded bytes only. For example, a partial acquisition can match
+perfectly, so check the Triage record for read errors before claiming complete acquisition.
 
 ## B3 Single-pass dual hashing
 
@@ -610,7 +658,7 @@ sequenceDiagram
 and that entry `audit_entries` of the run has hash `audit_head`, with only `timestamp_obtained` allowed after it.
 It also warns about run folders the case log never announced. Editing either chain therefore breaks a link, and
 truncating a finished run's audit log is detected here (and by `verify-log` on that run, which finds the case log
-from the run folder's location, [B6](#b6-the-hash-chained-audit-log)).
+from the run folder's location, [B6](#b6-the-audit-hash-chain)).
 
 With `--rehash`, `verify-case` also re-hashes the evidence: every registry entry whose path is still a file is
 read once with the entry's own algorithms (at most two, standard order) and compared with the registry. A path
