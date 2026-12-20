@@ -246,6 +246,34 @@ compare chaque fichier à l'empreinte consignée sur la machine collectée, ce q
 un dossier au-dessus ; détails dans
 [case-folder.md](case-folder.md#rv-triage-packages) (en anglais).
 
+### Réception automatisée d’un paquet Triage
+
+`scan` peut renvoyer 0 même si des fichiers ou le journal de collecte manquent. Un fichier absent ne peut pas être comparé. On peut donc obtenir quatre correspondances, zéro divergence et `verification=problems`. Sans journal, cinq fichiers peuvent rester `unverified` avec `verification=missing`. Un fichier modifié produit une constatation de gravité élevée et le code 3. Conservez le code de sortie et soumettez tout résultat non nul à un examen.
+
+Pour une collecte vérifiée avec `verification=problems`, les nouvelles entrées `collection_linked` contiennent `missing_outputs`. Chaque objet indique le numéro de l’entrée du journal de collecte d’origine (`entry`) et le nom du fichier absent sans les répertoires (`name`). La liste peut être vide en présence d’autres problèmes, notamment de fichiers modifiés. Les anciens journaux peuvent omettre ce champ. Vérifiez toujours l’état global de la vérification.
+
+Après une analyse récursive réussie et la vérification du journal de réception par `rv-hashinv verify-log`, exécutez cet exemple avec le fichier `audit.jsonl` vérifié. Relevez l’identifiant d’exécution Triage et le nombre de fichiers attendus, métadonnées comprises, sur un bordereau de transfert indépendant. Traitez un seul paquet par exécution. Gardez les diagnostics dans le dossier de l’affaire car ils peuvent contenir des chemins privés.
+
+```python
+import json
+import sys
+from pathlib import Path
+
+audit, expected_run, expected_count = sys.argv[1:]
+entries = [json.loads(line) for line in Path(audit).read_text(encoding="utf-8").splitlines() if line.strip()]
+links = [e["details"] for e in entries if e["action"] == "collection_linked"]
+if len(links) != 1 or links[0]["collection"]["run_id"] != expected_run:
+    sys.exit("Review required: absent, ambiguous or unexpected collection link")
+link = links[0]
+counts = link["items"]
+expected = {"matched": int(expected_count), "mismatched": 0, "unverified": 0, "not_in_collection": 0}
+if link["verification"] != "intact" or link["problems"] != [] or counts != expected:
+    sys.exit(f"Review required: {link['verification']} {counts} {link['problems']}")
+print("Expected package outputs matched. Retain acquisition warnings separately.")
+```
+
+Conservez le rapport et le manifeste d’origine de Triage avec les avertissements sur les lectures partielles, les troncatures et les fichiers ignorés. La correspondance de tous les fichiers livrés vérifie uniquement les octets reçus. Elle ne garantit pas que Triage a intégralement acquis tous les fichiers demandés.
+
 ## 5. Travailler sans dossier d'affaire
 
 La même commande fonctionne seule pour un inventaire rapide (sans registre ni journal de l'affaire) :
