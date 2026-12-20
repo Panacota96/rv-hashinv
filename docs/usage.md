@@ -234,6 +234,8 @@ recognised only when it is itself an input (`-i`), not when you scan a folder ab
 
 ### Automated intake of one expected Triage package
 
+For automated intake of one expected package, use `scan -i package -r --require-triage-manifest`. A missing, unreadable or unsupported manifest stops the scan with exit 2 before case creation. Keep checking the collection log and counts. Without this flag, an original-layout package can still be recognized by its retained Triage log if the recorded run ID matches the folder and the log lists the manifest. Without either identifier the folder is scanned as ordinary files.
+
 Exit 0 from `scan` can accompany missing files or an unavailable collection log. An absent file has no item to compare. Four matches and zero mismatches can therefore coexist with `verification=problems`. Without the collection log, five files can be `unverified` with `verification=missing`. A changed file produces a high finding and exit 3. Preserve the scan status and route nonzero results for review.
 
 On a verified collection with `verification=problems`, new `collection_linked` records include `missing_outputs`. Each object identifies a missing package output by its original collection audit entry number (`entry`) and basename (`name`). An empty array can accompany other problems, including changed files. Older logs can omit the field. Check the overall verification state in all cases.

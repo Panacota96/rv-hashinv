@@ -248,6 +248,8 @@ un dossier au-dessus ; détails dans
 
 ### Réception automatisée d’un paquet Triage
 
+Pour recevoir un paquet attendu, utilisez `scan -i package -r --require-triage-manifest`. Si le manifeste manque, est illisible ou incompatible, l’analyse se termine avec le code 2 avant la création du dossier d’affaire. Vérifiez également le journal et les décomptes. Sans cette option, le journal Triage permet de reconnaître un paquet dans sa structure initiale si l’identifiant d’exécution correspond au répertoire et si le journal mentionne le manifeste. Sans ces deux repères, les fichiers sont analysés comme des fichiers ordinaires.
+
 `scan` peut renvoyer 0 même si des fichiers ou le journal de collecte manquent. Un fichier absent ne peut pas être comparé. On peut donc obtenir quatre correspondances, zéro divergence et `verification=problems`. Sans journal, cinq fichiers peuvent rester `unverified` avec `verification=missing`. Un fichier modifié produit une constatation de gravité élevée et le code 3. Conservez le code de sortie et soumettez tout résultat non nul à un examen.
 
 Pour une collecte vérifiée avec `verification=problems`, les nouvelles entrées `collection_linked` contiennent `missing_outputs`. Chaque objet indique le numéro de l’entrée du journal de collecte d’origine (`entry`) et le nom du fichier absent sans les répertoires (`name`). La liste peut être vide en présence d’autres problèmes, notamment de fichiers modifiés. Les anciens journaux peuvent omettre ce champ. Vérifiez toujours l’état global de la vérification.

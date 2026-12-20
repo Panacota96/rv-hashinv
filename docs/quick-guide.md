@@ -165,6 +165,7 @@ Scan options:
 | Option | What it sets |
 | --- | --- |
 | `--input` (`-i`) | A file or folder to review. Repeat it for several. |
+| `--require-triage-manifest` | Require a supported manifest before scanning one Triage folder with `-i` and `-r`. |
 | `--input-list` (`-L`) | A text file with one path per line. |
 | `--recursive` (`-r`) | Also read subfolders. |
 | `--hash` (`-H`) | One or two of md5, sha1, sha256, sha512, sha3-256, blake3 (default sha256). |

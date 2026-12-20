@@ -173,6 +173,7 @@ Options de `scan` :
 | Option | Ce qu'elle règle |
 | --- | --- |
 | `--input` (`-i`) | Un fichier ou un dossier à analyser. Répétez-la pour plusieurs. |
+| `--require-triage-manifest` | Exige un manifeste compatible pour un seul dossier Triage avec `-i` et `-r`. |
 | `--input-list` (`-L`) | Un fichier texte avec un chemin par ligne. |
 | `--recursive` (`-r`) | Lire aussi les sous-dossiers. |
 | `--hash` (`-H`) | Un ou deux parmi md5, sha1, sha256, sha512, sha3-256, blake3 (par défaut sha256). |

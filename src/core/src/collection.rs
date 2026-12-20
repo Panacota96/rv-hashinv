@@ -81,17 +81,52 @@ pub struct PackageLink {
     pub recorded: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-/// Input folders that are RV Triage packages (a `manifest.json` of [`MANIFEST_FORMAT`] directly inside).
+/// Check the manifest format only. Collection verification is a separate step.
+pub fn has_triage_manifest(package: &Path) -> bool {
+    let path = package.join("manifest.json");
+    path.is_file()
+        && !path.is_symlink()
+        && std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .is_some_and(|m| m["format"] == MANIFEST_FORMAT)
+}
+
+/// A retained audit identifies a candidate, never a trusted digest. link_with_missing
+/// verifies the log before using its output records.
+fn retained_triage_log(package: &Path) -> bool {
+    if package.file_name().and_then(|n| n.to_str()) != Some("package") {
+        return false;
+    }
+    let Some(log) = collection_log(package) else {
+        return false;
+    };
+    if !log.is_file() || log.is_symlink() {
+        return false;
+    }
+    let Some(id) = package
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+    else {
+        return false;
+    };
+    let entries = read_entries(&log);
+    entries.first().is_some_and(|e| {
+        e["action"] == "run_started" && e["details"]["tool"] == "rv-triage" && e["run_id"] == id
+    }) && entries.iter().any(|e| {
+        e["action"] == "output_written"
+            && e["details"]["file"] == "package/manifest.json"
+            && e["run_id"] == id
+    })
+}
+
+/// Detect explicit input packages, including incomplete copies in the original layout.
 pub fn detect(inputs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = inputs
         .iter()
-        .filter(|p| p.is_dir())
-        .filter(|p| {
-            std::fs::read(p.join("manifest.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .is_some_and(|m| m["format"] == MANIFEST_FORMAT)
-        })
+        .filter(|p| p.is_dir() && !p.is_symlink())
+        .filter(|p| has_triage_manifest(p) || retained_triage_log(p))
         .map(|p| crate::case::normalize(p))
         .collect();
     out.sort();
@@ -132,9 +167,18 @@ pub fn link(package: &Path) -> PackageLink {
 /// Keep the public PackageLink API stable. Capture typed issues in the same verification pass.
 pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
     let mut missing = Vec::new();
-    let manifest_bytes = std::fs::read(package.join("manifest.json")).unwrap_or_default();
-    let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap_or(Value::Null);
-    let manifest_sha256 = crate::hash::hash_bytes(&manifest_bytes, HashAlgo::Sha256);
+    let path = package.join("manifest.json");
+    let (manifest, manifest_sha256) = if path.is_file()
+        && !path.is_symlink()
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        (
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+            crate::hash::hash_bytes(&bytes, HashAlgo::Sha256),
+        )
+    } else {
+        (Value::Null, String::new())
+    };
     let log = collection_log(package).unwrap_or_else(|| package.join("..").join("audit.jsonl"));
     let mut l = PackageLink {
         package: package.to_path_buf(),
@@ -256,7 +300,7 @@ impl Tally {
 pub fn details(l: &PackageLink, t: Tally) -> Value {
     json!({
         "package": l.package.display().to_string(),
-        "manifest_sha256": l.manifest_sha256,
+        "manifest_sha256": (!l.manifest_sha256.is_empty()).then_some(&l.manifest_sha256),
         "collection": {
             "tool": l.tool, "version": l.version, "run_id": l.run_id,
             "log": l.log.display().to_string(),
@@ -451,6 +495,44 @@ mod tests {
             );
         }
         c
+    }
+
+    #[test]
+    fn retained_triage_log_reports_missing_manifest_and_artifact() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        std::fs::remove_file(pkg.join("manifest.json")).unwrap();
+        std::fs::remove_file(pkg.join("artifacts/prefetch/Windows/Prefetch/A.pf")).unwrap();
+        let (_, e) = intake(&pkg, &t.path().join("out"));
+        let links = linked(&e);
+        assert_eq!(links.len(), 1);
+        let d = links[0];
+        assert_eq!(d["verification"], "problems");
+        assert_eq!(d["items"]["matched"], 1);
+        assert_eq!(d.get("manifest_sha256"), Some(&Value::Null));
+        let absent = d["missing_outputs"].as_array().unwrap();
+        assert_eq!(absent.len(), 2);
+        for name in ["manifest.json", "A.pf"] {
+            assert!(absent.iter().any(|a| a["name"] == name));
+        }
+    }
+
+    #[test]
+    fn ordinary_folders_and_unrelated_runs_do_not_claim_a_triage_link() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        let other = pkg.with_file_name("other");
+        std::fs::create_dir(&other).unwrap();
+        assert!(detect(&[other]).is_empty());
+        std::fs::remove_file(pkg.join("manifest.json")).unwrap();
+        let log = collection_log(&pkg).unwrap();
+        let bogus = std::fs::read_to_string(&log)
+            .unwrap()
+            .replace("rv-triage", "rv-other");
+        std::fs::write(&log, bogus).unwrap();
+        assert!(detect(std::slice::from_ref(&pkg)).is_empty());
+        std::fs::remove_file(log).unwrap();
+        assert!(detect(&[pkg]).is_empty());
     }
 
     #[test]

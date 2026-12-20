@@ -245,6 +245,8 @@ una carpeta superior; detalles en
 
 ### Recepción automatizada de un paquete de Triage
 
+Para recibir un paquete esperado, use `scan -i package -r --require-triage-manifest`. Si el manifiesto falta, es ilegible o tiene un formato incompatible, el análisis termina con código 2 antes de crear el caso. Compruebe también el registro y los recuentos. Sin esta opción, el registro de Triage permite reconocer un paquete en su estructura original si el identificador de ejecución coincide con la carpeta y el registro incluye el manifiesto. Sin ambos identificadores se analizan archivos ordinarios.
+
 `scan` puede devolver 0 aunque falten archivos o el registro de recogida. Un archivo ausente no se puede comparar. Por eso puede haber cuatro coincidencias, cero discrepancias y `verification=problems`. Si falta el registro, cinco archivos pueden quedar como `unverified` con `verification=missing`. Un archivo modificado genera un hallazgo de gravedad alta y el código 3. Conserve el código de salida y remita a revisión los resultados distintos de cero.
 
 En una recogida verificada con `verification=problems`, las nuevas entradas `collection_linked` incluyen `missing_outputs`. Cada objeto identifica un archivo ausente por el número de entrada original del registro de recogida (`entry`) y el nombre sin directorios (`name`). La lista puede estar vacía si hay otros problemas, como archivos modificados. Los registros antiguos pueden omitir este campo. Compruebe siempre el estado general de la verificación.
