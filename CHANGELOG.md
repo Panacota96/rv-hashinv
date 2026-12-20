@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Entries are generated from
 [Conventional Commits](https://www.conventionalcommits.org/) by release-please and reviewed by a human.
 
+## [0.7.0](https://github.com/Panacota96/rv-hashinv/compare/v0.6.5...v0.7.0) (2026-12-20)
+
+
+### Features
+
+* **core:** record missing Triage outputs in collection links ([#49](https://github.com/Panacota96/rv-hashinv/issues/49)) ([87637d6](https://github.com/Panacota96/rv-hashinv/commit/87637d6712243e0704617b1b751036adb216aac9))
+* **gui:** in-app How to use help (R-045) ([#45](https://github.com/Panacota96/rv-hashinv/issues/45)) ([3cd3add](https://github.com/Panacota96/rv-hashinv/commit/3cd3addaaebded42f501385f435917aaff86a29d))
+
 ## [0.6.5](https://github.com/Panacota96/rv-hashinv/compare/v0.6.4...v0.6.5) (2026-12-15)
 
 
