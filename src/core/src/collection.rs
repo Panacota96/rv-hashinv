@@ -126,6 +126,12 @@ fn read_entries(path: &Path) -> Vec<Value> {
 
 /// Verifies the collection of `package` and reads what it recorded.
 pub fn link(package: &Path) -> PackageLink {
+    link_with_missing(package).0
+}
+
+/// Keep the public PackageLink API stable. Capture typed issues in the same verification pass.
+pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
+    let mut missing = Vec::new();
     let manifest_bytes = std::fs::read(package.join("manifest.json")).unwrap_or_default();
     let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap_or(Value::Null);
     let manifest_sha256 = crate::hash::hash_bytes(&manifest_bytes, HashAlgo::Sha256);
@@ -152,16 +158,26 @@ pub fn link(package: &Path) -> PackageLink {
             "no collection audit log at {} (the package was copied without the collection's logs folder)",
             log.display()
         ));
-        return l;
+        return (l, missing);
     }
     match crate::verify::verify_log(&log) {
         Err(e) => {
             l.state = LogState::Missing(e);
-            return l;
+            return (l, missing);
         }
         Ok(v) => {
             l.timestamps = v.timestamps.clone();
             let chain_broken = v.entries == 0 || v.outputs.is_none();
+            if !chain_broken && let Some(outputs) = &v.outputs {
+                for issue in &outputs.problems {
+                    if issue.kind == crate::outputs::ProblemKind::Missing
+                        && let Some(path) = issue.file.strip_prefix("reports/package/")
+                    {
+                        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+                        missing.push(json!({"entry": issue.seq, "name": name}));
+                    }
+                }
+            }
             l.state = if chain_broken {
                 LogState::Broken(if v.problems.is_empty() {
                     vec!["the collection audit chain does not verify".into()]
@@ -213,7 +229,7 @@ pub fn link(package: &Path) -> PackageLink {
             l.recorded.insert(crate::case::normalize_path(&p), digests);
         }
     }
-    l
+    (l, missing)
 }
 
 /// Per-package tally of [`check_item`] results.
@@ -459,6 +475,32 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_artifact_is_reported_even_when_every_remaining_file_matches() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        std::fs::remove_file(pkg.join("artifacts/prefetch/Windows/Prefetch/A.pf")).unwrap();
+        let (s, entries) = intake(&pkg, &t.path().join("out"));
+        let links = linked(&entries);
+        assert_eq!(links.len(), 1);
+        let d = links[0];
+        assert_eq!(d["verification"], "problems");
+        assert_eq!(d["items"]["matched"], 2);
+        assert_eq!(d["items"]["mismatched"], 0);
+        assert!(d["problems"][0].as_str().unwrap().contains("A.pf: missing"));
+        let missing = d["missing_outputs"].as_array().unwrap();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0]["name"], "A.pf");
+        let seq = missing[0]["entry"].as_u64().unwrap();
+        assert!(
+            d["problems"][0]
+                .as_str()
+                .unwrap()
+                .contains(&format!("#{seq})"))
+        );
+        assert_eq!(s.high, 0);
+    }
+
+    #[test]
     fn a_file_edited_after_the_collection_is_a_high_finding() {
         let t = tempfile::tempdir().unwrap();
         let pkg = package(&t.path().join("usb"));
@@ -471,6 +513,7 @@ mod tests {
         let l = linked(&e);
         assert_eq!(l[0]["verification"], "problems", "{}", l[0]);
         assert_eq!(l[0]["items"]["mismatched"], 1);
+        assert_eq!(l[0]["missing_outputs"], json!([]));
         assert_eq!(l[0]["items"]["matched"], 2);
         assert_eq!(
             codes(&s)
@@ -551,6 +594,8 @@ mod tests {
         let (s, e) = intake(&copy, &t.path().join("out"));
         let l = linked(&e);
         assert_eq!(l[0]["verification"], "missing", "{}", l[0]);
+        assert!(!l[0]["problems"].as_array().unwrap().is_empty());
+        assert_eq!(l[0]["items"]["matched"], 0);
         assert_eq!(l[0]["items"]["unverified"], 3);
         assert_eq!(
             codes(&s)

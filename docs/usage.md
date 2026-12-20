@@ -232,6 +232,34 @@ digest recorded on the collected machine, which can raise the two `COLLECTION_*`
 collection output folder (with its `logs/`), then scan its `reports/<RUN-ID>/package` folder: the package is
 recognised only when it is itself an input (`-i`), not when you scan a folder above it; details in [case-folder.md](case-folder.md#rv-triage-packages).
 
+### Automated intake of one expected Triage package
+
+Exit 0 from `scan` can accompany missing files or an unavailable collection log. An absent file has no item to compare. Four matches and zero mismatches can therefore coexist with `verification=problems`. Without the collection log, five files can be `unverified` with `verification=missing`. A changed file produces a high finding and exit 3. Preserve the scan status and route nonzero results for review.
+
+On a verified collection with `verification=problems`, new `collection_linked` records include `missing_outputs`. Each object identifies a missing package output by its original collection audit entry number (`entry`) and basename (`name`). An empty array can accompany other problems, including changed files. Older logs can omit the field. Check the overall verification state in all cases.
+
+After a successful recursive scan and `rv-hashinv verify-log` of the intake audit, run this Python example with the verified intake `audit.jsonl`, the expected Triage run ID and the expected package file count (including metadata) from an independent handoff record. Use only one package per invocation. Keep diagnostics in the case folder because problems can name private paths.
+
+```python
+import json
+import sys
+from pathlib import Path
+
+audit, expected_run, expected_count = sys.argv[1:]
+entries = [json.loads(line) for line in Path(audit).read_text(encoding="utf-8").splitlines() if line.strip()]
+links = [e["details"] for e in entries if e["action"] == "collection_linked"]
+if len(links) != 1 or links[0]["collection"]["run_id"] != expected_run:
+    sys.exit("Review required: absent, ambiguous or unexpected collection link")
+link = links[0]
+counts = link["items"]
+expected = {"matched": int(expected_count), "mismatched": 0, "unverified": 0, "not_in_collection": 0}
+if link["verification"] != "intact" or link["problems"] != [] or counts != expected:
+    sys.exit(f"Review required: {link['verification']} {counts} {link['problems']}")
+print("Expected package outputs matched. Retain acquisition warnings separately.")
+```
+
+Keep the original Triage report and manifest with their partial-read, truncation and skipped-file warnings. A match for every delivered file only checks those bytes. It cannot establish that Triage acquired every requested source file in full.
+
 ## 5. Working without a case folder
 
 The same command works standalone for a quick inventory (no registry, no case log):

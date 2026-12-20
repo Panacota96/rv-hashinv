@@ -577,10 +577,10 @@ fn pipeline(
     }
     let packages = crate::collection::detect(&candidates);
     if !packages.is_empty() {
-        let links: Vec<crate::collection::PackageLink> = packages
+        let (links, missing): (Vec<_>, Vec<_>) = packages
             .iter()
-            .map(|p| crate::collection::link(p))
-            .collect();
+            .map(|p| crate::collection::link_with_missing(p))
+            .unzip();
         let mut tallies = vec![crate::collection::Tally::default(); links.len()];
         for r in results.iter_mut().filter(|r| !r.hashes.is_empty()) {
             let p = crate::case::normalize(&r.path);
@@ -592,11 +592,15 @@ fn pipeline(
                 }
             }
         }
-        for (l, t) in links.iter().zip(tallies) {
+        for ((l, t), absent) in links.iter().zip(tallies).zip(missing) {
+            let mut details = crate::collection::details(l, t);
+            if matches!(l.state, crate::collection::LogState::Problems(_)) {
+                details["missing_outputs"] = Value::Array(absent);
+            }
             log.record(
                 "collection_linked",
                 Some(&l.package.display().to_string()),
-                crate::collection::details(l, t),
+                details,
             )
             .map_err(io)?;
         }
