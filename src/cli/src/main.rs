@@ -368,6 +368,12 @@ struct ScanArgs {
     #[arg(short, long, verbatim_doc_comment)]
     recursive: bool,
 
+    /// Require one recursive RV Triage package input with a readable, supported manifest.json.
+    /// Reject a missing or invalid manifest before scanning (exit 2). Still check the collection log.
+    /// Default: off. Example: -i package -r --require-triage-manifest
+    #[arg(long, verbatim_doc_comment)]
+    require_triage_manifest: bool,
+
     /// Hash algorithm(s): one or two of md5, sha1, sha256, sha512, sha3-256, blake3.
     ///
     /// Both are computed in the same read of each file. More than two is refused (exit code 2).
@@ -532,6 +538,19 @@ fn usage_error(msg: &str) -> u8 {
 }
 
 fn scan(a: ScanArgs) -> u8 {
+    if a.require_triage_manifest {
+        if a.inputs.len() != 1 || !a.recursive || a.input_list.is_some() || !a.evidence.is_empty() {
+            return usage_error(
+                "--require-triage-manifest requires one --input and --recursive, without --input-list or --evidence",
+            );
+        }
+        let input = &a.inputs[0];
+        if input.is_symlink() || !rv_hashinv_core::collection::has_triage_manifest(input) {
+            return usage_error(
+                "--require-triage-manifest: expected a readable RV Triage manifest.json in the input folder",
+            );
+        }
+    }
     let mut algos = Vec::new();
     for h in &a.hashes {
         match HashAlgo::parse(h) {

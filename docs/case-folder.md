@@ -141,7 +141,10 @@ entry. Editing either side breaks a link.
 ## RV Triage packages
 
 An input folder that holds a `manifest.json` of format `rakvor.triage-manifest/1` is an RV Triage collection
-package (`<OUT>/reports/<RUN-ID>/package`). Before registering its files, rv-hashinv:
+package (`<OUT>/reports/<RUN-ID>/package`). If the manifest is unavailable, the original directory layout and
+a matching RV Triage log recording the manifest can still identify the package. An unreadable or absent
+manifest has a null `manifest_sha256` in the link. For strict intake, pass `--require-triage-manifest`
+with one recursive input. Before registering its files, rv-hashinv:
 
 1. finds the collection's audit log in the same output folder (`<OUT>/logs/<RUN-ID>/audit.jsonl`) and verifies it
    exactly as `verify-log` does: hash chain, RFC 3161 timestamp, and a re-hash of every packaged file it records;

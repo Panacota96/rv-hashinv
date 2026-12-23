@@ -107,6 +107,12 @@ Options:
           
           Default: off (only the first level of each folder). Example: -i D:\evidence --recursive
 
+      --require-triage-manifest
+          Require one recursive RV Triage package input with a readable, supported manifest.json.
+          Reject a missing or invalid manifest before scanning (exit 2). Still check the collection
+          log.
+          Default: off. Example: -i package -r --require-triage-manifest
+
   -H, --hash <ALGO>
           Hash algorithm(s): one or two of md5, sha1, sha256, sha512, sha3-256, blake3.
           

@@ -1596,3 +1596,53 @@ fn tampered_tsa_reply_leaves_the_timestamp_pending_and_the_run_finished() {
         bin().arg("verify-log").arg(&logs).assert().code(0);
     }
 }
+
+#[test]
+fn require_triage_manifest_rejects_bad_inputs_before_creating_a_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("package");
+    let case = dir.path().join("new-case");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(pkg.join("sample.txt"), b"synthetic").unwrap();
+    for manifest in [None, Some("{"), Some(r#"{"format":"unrelated"}"#)] {
+        if let Some(data) = manifest {
+            std::fs::write(pkg.join("manifest.json"), data).unwrap();
+        }
+        bin()
+            .args(["scan", "-r", "--require-triage-manifest", "-i"])
+            .arg(&pkg)
+            .arg("--case-dir")
+            .arg(&case)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("manifest.json"));
+        assert!(!case.exists());
+    }
+    std::fs::write(
+        pkg.join("manifest.json"),
+        r#"{"format":"rakvor.triage-manifest/1"}"#,
+    )
+    .unwrap();
+    for extra in [
+        vec![],
+        vec!["-r", "-i", "other"],
+        vec!["-r", "-L", "list.txt"],
+    ] {
+        bin()
+            .args(["scan", "--require-triage-manifest", "-i"])
+            .arg(&pkg)
+            .args(extra)
+            .arg("--case-dir")
+            .arg(&case)
+            .assert()
+            .code(2);
+        assert!(!case.exists());
+    }
+    bin()
+        .args(["scan", "--require-triage-manifest", "-r", "-i"])
+        .arg(&pkg)
+        .arg("--out")
+        .arg(dir.path().join("output"))
+        .assert()
+        .success();
+}

@@ -172,6 +172,7 @@ Opciones de `scan`:
 | Opción | Qué define |
 | --- | --- |
 | `--input` (`-i`) | Un archivo o una carpeta a revisar. Repítala para varios. |
+| `--require-triage-manifest` | Exige un manifiesto compatible al analizar una carpeta de Triage con `-i` y `-r`. |
 | `--input-list` (`-L`) | Un archivo de texto con una ruta por línea. |
 | `--recursive` (`-r`) | Leer también las subcarpetas. |
 | `--hash` (`-H`) | Uno o dos de md5, sha1, sha256, sha512, sha3-256, blake3 (por defecto sha256). |
