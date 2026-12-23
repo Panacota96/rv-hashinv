@@ -284,7 +284,7 @@ rv-hashinv scan --input-list files.txt --progress jsonl > events.jsonl      # on
 ```
 
 `--progress jsonl` affiche chaque événement (`run_started`, `item_started`, `item_hashed`, `progress` avec temps écoulé
-et ETA, `item_finished`, `evidence_linked`, `error`, `cancelled`, `timestamp`, `report_written`, `run_finished`) pour
+et ETA, `item_finished`, `item_notable`, `evidence_linked`, `error`, `cancelled`, `timestamp`, `report_written`, `run_finished`) pour
 les scripts ; une sortie standard fermée n'interrompt jamais l'exécution. **Ctrl+C** arrête après le bloc de 1 Mio en
 cours : des rapports partiels sont écrits, `run_cancelled` est consigné, code de sortie 130.
 
