@@ -698,17 +698,14 @@ impl HashInvApp {
                 ui.weak(hint);
             }
         });
+        // A refusal comes first: it must not scroll out of view above an older result.
+        let result_top = ui.cursor().min;
         if let Some(n) = &self.notice {
-            let r = ui.colored_label(AMBER, n);
-            if self.reveal {
-                r.scroll_to_me(None);
-                self.reveal = self.state.outcome.is_some();
-            }
+            ui.colored_label(AMBER, n);
         }
         if self.state.result_is_outdated() {
             ui.colored_label(AMBER, self.state.tr("result_outdated"));
         }
-        let result_top = ui.cursor().min;
         ui.add_space(6.0);
         ui.add(
             egui::ProgressBar::new(self.state.fraction())
@@ -755,13 +752,8 @@ impl HashInvApp {
                         };
                         ui.colored_label(color, line);
                     }
-                    let hidden = self.state.notable_hidden();
-                    if hidden > 0 {
-                        ui.label(
-                            self.state
-                                .tr("more_findings")
-                                .replace("{count}", &hidden.to_string()),
-                        );
+                    if let Some(hidden) = self.state.hidden_text() {
+                        ui.colored_label(AMBER, hidden);
                     }
                     ui.label(format!(
                         "{}: {}",

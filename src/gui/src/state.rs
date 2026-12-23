@@ -43,7 +43,6 @@ pub struct Outcome {
 /// A high- or medium-severity finding of the run on screen, with the file it is about.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notable {
-    pub index: u64,
     pub path: String,
     pub finding: Finding,
 }
@@ -99,7 +98,7 @@ pub struct GuiState {
     pub case_dir: String,
     /// Evidence ids reported by the last run (case folder only).
     pub evidence: Vec<EvidenceLink>,
-    /// The first `NOTABLE_SHOWN` high- and medium-severity findings of the last run.
+    /// Up to `NOTABLE_SHOWN` high- and medium-severity findings of the last run, the high ones first.
     pub notable: Vec<Notable>,
     /// Trusted timestamp of the last run: off | ok | pending.
     pub run_timestamp: String,
@@ -109,6 +108,10 @@ pub struct GuiState {
     noted_timestamp: (bool, String),
     /// Until the examiner picks a report language, it follows the interface language.
     lang_chosen: bool,
+    /// Report language of the run on screen: `lang` can change while it runs.
+    run_lang: String,
+    /// Item index → earlier evidence id, for registered paths with new content (never shortened).
+    changed_content: std::collections::BTreeMap<u64, String>,
 }
 
 fn file_name(path: &str) -> String {
@@ -148,6 +151,8 @@ impl Default for GuiState {
             run_settings: String::new(),
             noted_timestamp: (true, rv_hashinv_core::trust::DEFAULT_TSA.into()),
             lang_chosen: false,
+            run_lang: "en".into(),
+            changed_content: Default::default(),
         }
     }
 }
@@ -375,23 +380,51 @@ impl GuiState {
             .collect()
     }
 
-    /// High and medium findings that are only in the reports.
-    pub fn notable_hidden(&self) -> u64 {
-        self.outcome.as_ref().map_or(0, |o| {
-            (o.high + o.medium).saturating_sub(self.notable.len() as u64)
+    /// (high, medium) findings that are only in the reports.
+    pub fn notable_hidden(&self) -> (u64, u64) {
+        let shown = |s: Severity| {
+            self.notable
+                .iter()
+                .filter(|n| n.finding.severity == s)
+                .count() as u64
+        };
+        self.outcome.as_ref().map_or((0, 0), |o| {
+            (
+                o.high.saturating_sub(shown(Severity::High)),
+                o.medium.saturating_sub(shown(Severity::Medium)),
+            )
         })
+    }
+
+    /// "Not listed here: High 2 \u{00B7} Medium 5. ..." or None when every one is on screen.
+    pub fn hidden_text(&self) -> Option<String> {
+        let (high, medium) = self.notable_hidden();
+        if high + medium == 0 {
+            return None;
+        }
+        let c = i18n::catalog(&self.ui_lang);
+        let counts = [("high", high), ("medium", medium)]
+            .map(|(k, n)| format!("{} {}", c.severity(k), n))
+            .join(" \u{00B7} ");
+        Some(self.tr("more_findings").replace("{counts}", &counts))
     }
 
     /// Everything that decides what a run examines and writes. A finished run is marked as the previous one
     /// when it no longer matches the window (it stays on screen: owner decision 2026-12-23).
     fn settings_key(&self) -> String {
+        // Following the language of the window is not a change of the settings.
+        let lang = if self.lang_chosen {
+            &self.lang
+        } else {
+            &self.run_lang
+        };
         format!(
             "{:?}",
             (
                 &self.inputs,
                 self.recursive,
                 &self.selected,
-                &self.lang,
+                lang,
                 &self.out_dir,
                 &self.actor,
                 &self.jurisdiction,
@@ -428,11 +461,7 @@ impl GuiState {
         self.evidence
             .iter()
             .map(|e| {
-                let previous = self.notable.iter().find_map(|n| {
-                    (n.index == e.index && n.finding.code == "REGISTRY_PATH_CONTENT_CHANGED")
-                        .then(|| n.finding.params.get("previous_id"))
-                        .flatten()
-                });
+                let previous = self.changed_content.get(&e.index);
                 format!(
                     "{}  {}  \u{2014} {}",
                     e.evidence_id.as_deref().unwrap_or("\u{2014}"),
@@ -475,12 +504,17 @@ impl GuiState {
         if self.inputs.is_empty() && !self.out_locked() {
             return Err(self.tr("need_evidence"));
         }
-        let out = if self.out_locked() {
-            PathBuf::from(self.case_dir.trim()).join("runs")
-        } else {
-            PathBuf::from(self.out_dir.trim())
-        };
-        if let Some(folder) = rv_hashinv_core::input::folder_containing(&self.inputs, &out) {
+        let case = self
+            .out_locked()
+            .then(|| PathBuf::from(self.case_dir.trim()));
+        let outputs = rv_hashinv_core::input::output_folders(
+            case.as_deref(),
+            std::path::Path::new(self.out_dir.trim()),
+        );
+        if let Some(folder) = outputs
+            .iter()
+            .find_map(|out| rv_hashinv_core::input::folder_containing(&self.inputs, out))
+        {
             return Err(self
                 .tr("out_inside_evidence")
                 .replace("{folder}", &folder.display().to_string()));
@@ -575,7 +609,7 @@ impl GuiState {
             tool_version: TOOL_VERSION.into(),
             jurisdiction: self.jurisdiction.clone(),
             tsa_url: if self.timestamp {
-                Some(self.tsa_url.clone())
+                Some(self.tsa_url.trim().to_string())
             } else {
                 None
             },
@@ -619,12 +653,14 @@ impl GuiState {
         self.outcome = None;
         self.evidence.clear();
         self.notable.clear();
+        self.changed_content.clear();
         self.run_timestamp = "off".into();
     }
 
     pub fn start(&mut self) {
         self.clear_run();
         self.run_case_id = self.case_id.trim().to_string();
+        self.run_lang.clone_from(&self.lang);
         self.run_settings = self.settings_key();
         self.phase = Phase::Running;
         // Recorded actions now belong to this run's audit log.
@@ -642,19 +678,33 @@ impl GuiState {
                 self.progress.bytes_total = *total_bytes;
             }
             Event::ItemStarted { path, .. } => self.current_item = path.clone(),
-            Event::ItemFinished {
+            Event::ItemNotable {
                 index,
                 path,
-                notable,
-                ..
+                findings,
             } => {
-                let room = NOTABLE_SHOWN.saturating_sub(self.notable.len());
-                self.notable
-                    .extend(notable.iter().take(room).map(|f| Notable {
-                        index: *index,
-                        path: path.clone(),
-                        finding: f.clone(),
-                    }));
+                for f in findings {
+                    if f.code == "REGISTRY_PATH_CONTENT_CHANGED"
+                        && let Some(id) = f.params.get("previous_id")
+                    {
+                        self.changed_content.insert(*index, id.clone());
+                    }
+                    // High findings first: a long list must never push one out for a medium one.
+                    let at = if f.severity == Severity::High {
+                        self.notable
+                            .partition_point(|n| n.finding.severity == Severity::High)
+                    } else {
+                        self.notable.len()
+                    };
+                    self.notable.insert(
+                        at,
+                        Notable {
+                            path: path.clone(),
+                            finding: f.clone(),
+                        },
+                    );
+                    self.notable.truncate(NOTABLE_SHOWN);
+                }
             }
             Event::Timestamp { status, .. } => self.run_timestamp = status.clone(),
             Event::EvidenceLinked {
@@ -711,10 +761,10 @@ impl GuiState {
             } => {
                 self.progress.elapsed_ms = *elapsed_ms;
                 self.progress.eta_ms = None;
-                let lang = if self.lang == "all" {
+                let lang = if self.run_lang == "all" {
                     "en".to_string()
                 } else {
-                    self.lang.clone()
+                    self.run_lang.clone()
                 };
                 self.outcome = Some(Outcome {
                     items: *items,
@@ -810,12 +860,10 @@ mod tests {
             let mut s = GuiState::default();
             s.set_ui_lang(lang);
             s.start();
-            s.apply(&Event::ItemFinished {
+            s.apply(&Event::ItemNotable {
                 index: 1,
                 path: "ev/acta.txt".into(),
-                status: "ok".into(),
-                findings: vec!["REGISTRY_PATH_CONTENT_CHANGED".into()],
-                notable: vec![
+                findings: vec![
                     Finding::new("REGISTRY_PATH_CONTENT_CHANGED", Severity::Medium)
                         .with("previous_id", "E0001"),
                 ],
@@ -844,7 +892,7 @@ mod tests {
                 s.severity_text(&o)
                     .starts_with(&format!("{} 0", c.severity("high")))
             );
-            assert_eq!(s.notable_hidden(), 0);
+            assert_eq!(s.hidden_text(), None);
         }
     }
 
@@ -853,20 +901,52 @@ mod tests {
         let mut s = GuiState::default();
         s.start();
         let many = NOTABLE_SHOWN as u64 + 5;
-        for index in 0..many {
-            s.apply(&Event::ItemFinished {
+        let mut item = |index, code: &str, severity| {
+            s.apply(&Event::ItemNotable {
                 index,
-                path: "a".into(),
-                status: "ok".into(),
-                findings: vec![],
-                notable: vec![Finding::new("UNREADABLE", Severity::High)],
-            });
+                path: format!("{index}.txt"),
+                findings: vec![Finding::new(code, severity).with("previous_id", "E0007")],
+            })
+        };
+        for index in 1..=many {
+            item(index, "EXTENSION_MISMATCH", Severity::Medium);
         }
-        s.apply(&finished(many, 0));
+        item(many + 1, "UNREADABLE", Severity::High);
+        item(many + 2, "REGISTRY_PATH_CONTENT_CHANGED", Severity::Medium);
+        s.apply(&Event::EvidenceLinked {
+            index: many + 2,
+            path: "late.txt".into(),
+            evidence_id: Some("E0200".into()),
+            status: "registered".into(),
+        });
+        s.apply(&finished(1, many + 1));
+        assert_eq!(s.notable.len(), NOTABLE_SHOWN);
         assert_eq!(
-            (s.notable.len(), s.notable_hidden()),
-            (NOTABLE_SHOWN, many - NOTABLE_SHOWN as u64)
+            s.notable[0].finding.code, "UNREADABLE",
+            "a high finding is never pushed out by medium ones"
         );
+        assert_eq!(s.notable_hidden(), (0, 7));
+        assert!(s.hidden_text().unwrap().contains("Medium 7"));
+        assert!(
+            s.evidence_lines()[0].contains("E0007"),
+            "new content is said even when its finding is not listed"
+        );
+    }
+
+    #[test]
+    fn the_report_opened_is_the_one_the_run_wrote() {
+        let mut s = GuiState::default();
+        s.start();
+        s.set_ui_lang("es");
+        s.apply(&finished(0, 0));
+        let report = s.outcome.as_ref().unwrap().report.clone();
+        assert!(report.ends_with("statistics.en.html"), "{report:?}");
+        assert!(
+            !s.result_is_outdated(),
+            "reading the result in another language is not a new setting"
+        );
+        s.set_lang("fr");
+        assert!(s.result_is_outdated());
     }
 
     #[test]

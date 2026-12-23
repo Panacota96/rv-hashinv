@@ -196,7 +196,7 @@
     "out_inside_evidence": "The results would be written inside the evidence folder {folder}. Choose an output or case folder outside the evidence. Nothing was written.",
     "new_case_needs_id": "This folder is not a case yet. Fill in Case ID (section 3) to create the case.",
     "result_outdated": "Result of the previous run. The evidence or the settings have changed since: press Start review to run again.",
-    "more_findings": "{count} more high or medium findings: see the report.",
+    "more_findings": "Not listed here: {counts}. See the report.",
     "tsa_request": "Request it (sends only a hash to the server below)",
     "ts_ok": "obtained",
     "ts_off": "not requested",

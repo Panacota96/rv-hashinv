@@ -35,18 +35,31 @@ pub fn read_list(list: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// The real path of `p`: links resolved for the part that exists, the rest appended as written.
 fn real_path(p: &Path) -> PathBuf {
-    let p = normalize(p);
+    // Windows removes `..` from the text of a path; elsewhere it is followed after the links.
+    let p = if cfg!(windows) {
+        normalize(p)
+    } else {
+        std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf())
+    };
     for a in p.ancestors() {
         if let (Ok(real), Ok(rest)) = (std::fs::canonicalize(a), p.strip_prefix(a)) {
             // Joining an empty rest would add a separator.
             return if rest.as_os_str().is_empty() {
                 real
             } else {
-                real.join(rest)
+                normalize(&real.join(rest))
             };
         }
     }
-    p
+    normalize(&p)
+}
+
+/// The folders a run writes to: a case folder gets the run and the evidence registry.
+pub fn output_folders(case_dir: Option<&Path>, out_dir: &Path) -> Vec<PathBuf> {
+    match case_dir {
+        Some(dir) => vec![dir.join("runs"), dir.join("evidence")],
+        None => vec![out_dir.to_path_buf()],
+    }
 }
 
 /// The first of `inputs` that is a folder and holds `out` (or is `out`), whether or not `out` exists yet.
@@ -207,6 +220,14 @@ mod tests {
         );
         #[cfg(windows)]
         assert_eq!(inside(d.path().join("EVIDENCE/out")), Some(ev.clone()));
+        #[cfg(unix)]
+        {
+            std::fs::create_dir(ev.join("sub")).unwrap();
+            let link = d.path().join("link");
+            std::os::unix::fs::symlink(ev.join("sub"), &link).unwrap();
+            assert_eq!(inside(link.join("out")), Some(ev.clone()));
+            assert_eq!(inside(link.join("../out")), Some(ev.clone()));
+        }
     }
 
     #[test]

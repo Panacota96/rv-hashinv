@@ -39,8 +39,14 @@ pub enum Event {
         path: String,
         status: String,
         findings: Vec<String>,
-        /// The high- and medium-severity findings in full, so a front-end can name them without opening a report.
-        notable: Vec<Finding>,
+    },
+    /// The high- and medium-severity findings of one item in full, so a front-end can name them without opening
+    /// a report. Sent once per item that has any, when every check is done: some findings (RV Triage package, case
+    /// registry) are only known after all the items were read.
+    ItemNotable {
+        index: u64,
+        path: String,
+        findings: Vec<Finding>,
     },
     /// Case folder only: the item's evidence id and how it relates to the case registry
     /// (registered | already_registered | verified | mismatch | not_in_registry).
