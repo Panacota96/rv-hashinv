@@ -68,12 +68,12 @@ flowchart TD
 | --- | --- |
 | **1. Evidence** | *Add files…* and *Add folder…* open the Windows pickers. You can also drag files or folders onto the window (or onto the `rv-hashinv-gui.exe` icon before it starts), or paste a path and press Enter. *Include subfolders* is on by default. Remove an entry with **x**. |
 | **2. Hash algorithms** | Tick one or two. When two are ticked, the others are disabled; you cannot untick the last one. |
-| **3. Reports** | Language (English, Español, Français, or all three), output folder, examiner name (defaults to your Windows user), optional case ID. |
-| **4. Trust** | *Custody form*: Colombia (Fiscalía) or France (scellé), for the custody form. *Trusted timestamp* (on by default; TSA address editable). The timestamp is eIDAS-qualified only if the TSA address is that of a qualified trust service provider (QTSP) on an EU trusted list; the default address (DigiCert) is not one (to be verified). *Signing certificate (.p12/.pfx)* (type a path or *Browse…*) and *Certificate password* (kept in memory only, never logged) so every PDF is signed. |
+| **3. Reports** | Language (English, Español, Français, or all three; the interface language until you choose), output folder (never inside the evidence), examiner name (defaults to your Windows user), optional case ID. |
+| **4. Trust** | *Custody form*: Colombia (Fiscalía) or France (scellé), for the custody form. *Trusted timestamp*: *Request it (sends only a hash to the server below)*, on by default; *TSA address* can be edited. The timestamp is eIDAS-qualified only if the TSA address is that of a qualified trust service provider (QTSP) on an EU trusted list; the default address (DigiCert) is not one (to be verified). *Signing certificate (.p12/.pfx)* (type a path or *Browse…*) and *Certificate password* (kept in memory only, never logged) so every PDF is signed. |
 | **Interface language** | Top-right selector: English, Español, Français. Changes every label immediately; independent of the report language. |
 | **Start review / Cancel** | Start is enabled once evidence is added. During a run the settings are locked and the button becomes *Cancel*. |
 | **Progress** | Bar by bytes processed, `files done / total`, elapsed time (always moving) and estimated time remaining. The file being read is shown below. |
-| **Result** | Counts by severity, **Open report** (statistics page in your language) and **Open log folder**. |
+| **Result** | Counts by severity, each high- and medium-severity finding with its file, the timestamp state and the log folder, **Open report** (statistics page in your language) and **Open log folder**. |
 | **Release notice** | At start-up the app checks once, in the background, whether a newer release is published (one HTTPS GET of the public GitHub release page, with `User-Agent: rv-hashinv/<version>` only). If there is one, a banner names it with a link to its release page; nothing is downloaded or installed, and the check is not written to any audit log. Turn it off with `RV_NO_UPDATE_CHECK=1` or the file `update-check-off` in `%APPDATA%\Rakvor` ([installation.md](installation.md#release-check)). |
 
 ## Case folder

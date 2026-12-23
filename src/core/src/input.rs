@@ -33,6 +33,40 @@ pub fn read_list(list: &Path) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
+/// The real path of `p`: links resolved for the part that exists, the rest appended as written.
+fn real_path(p: &Path) -> PathBuf {
+    let p = normalize(p);
+    for a in p.ancestors() {
+        if let (Ok(real), Ok(rest)) = (std::fs::canonicalize(a), p.strip_prefix(a)) {
+            // Joining an empty rest would add a separator.
+            return if rest.as_os_str().is_empty() {
+                real
+            } else {
+                real.join(rest)
+            };
+        }
+    }
+    p
+}
+
+/// The first of `inputs` that is a folder and holds `out` (or is `out`), whether or not `out` exists yet.
+/// Windows compares names without case, as its file system does.
+pub fn folder_containing(inputs: &[PathBuf], out: &Path) -> Option<PathBuf> {
+    let key = |p: &Path| {
+        let p = real_path(p);
+        if cfg!(windows) {
+            PathBuf::from(p.to_string_lossy().to_lowercase())
+        } else {
+            p
+        }
+    };
+    let out = key(out);
+    inputs
+        .iter()
+        .find(|i| i.is_dir() && out.starts_with(key(i)))
+        .cloned()
+}
+
 /// `inputs`: files or folders. `list_file`: a text file with one path per line (# comments allowed).
 /// Folders are read one level deep unless `recursive`. Symbolic links are not followed.
 pub fn collect(
@@ -152,6 +186,28 @@ pub(crate) fn collect_with_skips(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_output_folder_inside_an_input_folder_is_found() {
+        let d = tempfile::tempdir().unwrap();
+        let ev = d.path().join("Evidence");
+        std::fs::create_dir(&ev).unwrap();
+        std::fs::write(ev.join("a.txt"), "x").unwrap();
+        let inside = |out: PathBuf| folder_containing(std::slice::from_ref(&ev), &out);
+        assert_eq!(inside(ev.clone()), Some(ev.clone()));
+        assert_eq!(inside(ev.join("not/yet/there")), Some(ev.clone()));
+        assert_eq!(inside(ev.join("x/../out")), Some(ev.clone()));
+        assert_eq!(inside(d.path().join("out")), None);
+        assert_eq!(inside(d.path().join("Evidence-out")), None);
+        assert_eq!(inside(ev.join("../out")), None);
+        // A file given as evidence has no inside: its neighbours are not evidence.
+        assert_eq!(
+            folder_containing(&[ev.join("a.txt")], &ev.join("out")),
+            None
+        );
+        #[cfg(windows)]
+        assert_eq!(inside(d.path().join("EVIDENCE/out")), Some(ev.clone()));
+    }
 
     #[test]
     fn sf_classification() {

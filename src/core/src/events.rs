@@ -2,6 +2,7 @@
 //! The CLI renders events as a progress bar or JSON Lines; the GUI renders them as widgets.
 //! The core never prints.
 
+use crate::analyzer::Finding;
 use crate::hash::HashAlgo;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -38,6 +39,8 @@ pub enum Event {
         path: String,
         status: String,
         findings: Vec<String>,
+        /// The high- and medium-severity findings in full, so a front-end can name them without opening a report.
+        notable: Vec<Finding>,
     },
     /// Case folder only: the item's evidence id and how it relates to the case registry
     /// (registered | already_registered | verified | mismatch | not_in_registry).

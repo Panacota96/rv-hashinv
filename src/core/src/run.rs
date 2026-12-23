@@ -256,6 +256,27 @@ fn csv_field(s: &str) -> String {
     }
 }
 
+/// Refuses an output folder that is, or is inside, a folder given as evidence.
+fn refuse_output_inside_input(cfg: &RunConfig) -> Result<(), String> {
+    let mut inputs = cfg.inputs.clone();
+    if let Some(list) = &cfg.input_list {
+        inputs.extend(crate::input::read_list(list)?);
+    }
+    let out = match &cfg.case_dir {
+        Some(dir) => dir.join("runs"),
+        None => cfg.out_dir.clone(),
+    };
+    match crate::input::folder_containing(&inputs, &out) {
+        Some(folder) => Err(format!(
+            "the output folder {} is inside the evidence folder {}: nothing was written; choose an output or case \
+             folder outside the evidence",
+            out.display(),
+            folder.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Runs the whole pipeline. Events go to `sink`; set `cancel` to stop after the current chunk
 /// (partial reports are still written and the cancellation is audited).
 pub fn run(
@@ -273,6 +294,8 @@ pub fn run(
             cfg.jurisdiction
         ));
     }
+    // Before anything is created: a run must never write into the evidence it reads.
+    refuse_output_inside_input(cfg)?;
     let run_id = new_run_id();
     let Some(case_dir) = &cfg.case_dir else {
         let log_dir = cfg.out_dir.join("logs").join(&run_id);
@@ -568,6 +591,12 @@ fn pipeline(
             path: path_s,
             status: result.status().into(),
             findings: codes,
+            notable: result
+                .findings
+                .iter()
+                .filter(|f| matches!(f.severity, Severity::High | Severity::Medium))
+                .cloned()
+                .collect(),
         });
         bytes_before += item.size;
         let elapsed = started.elapsed().as_millis() as u64;
@@ -993,6 +1022,30 @@ fn register_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_never_writes_inside_the_evidence_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let ev = d.path().join("ev");
+        std::fs::create_dir(&ev).unwrap();
+        std::fs::write(ev.join("a.txt"), "x").unwrap();
+        let list = d.path().join("list.txt");
+        std::fs::write(&list, ev.display().to_string()).unwrap();
+        let by_list = |mut c: RunConfig| {
+            c.inputs.clear();
+            c.input_list = Some(list.clone());
+            c
+        };
+        let case = case_cfg(&ev.join("case"), CaseRole::Intake, vec![ev.clone()]);
+        let mut plain = case.clone();
+        plain.case_dir = None;
+        plain.out_dir = ev.join("out");
+        for cfg in [case, plain.clone(), by_list(plain)] {
+            let e = run(&cfg, &mut |_| {}, &AtomicBool::new(false)).unwrap_err();
+            assert!(e.contains("inside the evidence folder"), "{e}");
+            assert_eq!(std::fs::read_dir(&ev).unwrap().count(), 1);
+        }
+    }
 
     fn cfg(input: PathBuf, out: PathBuf) -> RunConfig {
         RunConfig {

@@ -194,7 +194,7 @@ flowchart TB
     I --> K["custody.* — fiche de traçabilité"]
 ```
 
-Sans `--case-dir`, `logs\<RUN-ID>\` et `reports\<RUN-ID>\` sont créés dans `--out` (par défaut `.\rakvor-out`).
+Sans `--case-dir`, `logs\<RUN-ID>\` et `reports\<RUN-ID>\` sont créés dans `--out` (par défaut `.\rakvor-out`). Un dossier situé dans les preuves est refusé avant toute écriture.
 
 | Sortie | Pour | À quoi elle sert |
 | --- | --- | --- |
