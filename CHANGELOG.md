@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Entries are generated from
 [Conventional Commits](https://www.conventionalcommits.org/) by release-please and reviewed by a human.
 
+## [0.7.1](https://github.com/Panacota96/rv-hashinv/compare/v0.7.0...v0.7.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **gui:** never show a run under another case ([#53](https://github.com/Panacota96/rv-hashinv/issues/53)) ([d02b79e](https://github.com/Panacota96/rv-hashinv/commit/d02b79e6eda7ebe13cd53715144a1d6b45650868))
+* report dead workers, skipped links and files dropped during a run ([#51](https://github.com/Panacota96/rv-hashinv/issues/51)) ([3b0c5ed](https://github.com/Panacota96/rv-hashinv/commit/3b0c5ed259451186531a14211787e86c091f9388))
+
 ## [0.7.0](https://github.com/Panacota96/rv-hashinv/compare/v0.6.5...v0.7.0) (2026-12-20)
 
 
