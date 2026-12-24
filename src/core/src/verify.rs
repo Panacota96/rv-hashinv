@@ -62,7 +62,10 @@ pub fn case_of_log_dir(log_dir: &Path) -> Option<PathBuf> {
         return None;
     }
     let root = runs.parent()?;
-    root.join(CASE_FILE).is_file().then(|| root.to_path_buf())
+    // A link is no case file: it is not followed.
+    std::fs::symlink_metadata(root.join(CASE_FILE))
+        .is_ok_and(|m| m.is_file())
+        .then(|| root.to_path_buf())
 }
 
 fn entries_count(n: u64) -> String {
@@ -181,7 +184,13 @@ fn case_anchor(
     v: &mut LogVerification,
     anchors: &mut Vec<(u64, String)>,
 ) {
-    let case_log = case.join(CASE_LOG);
+    let case_log = match crate::casepath::without_links(case, CASE_LOG) {
+        Ok(p) => p,
+        Err(e) => {
+            v.problems.push(format!("case log: {e}"));
+            return;
+        }
+    };
     if audit::verify(&case_log).is_err() {
         v.problems.push(format!(
             "{} is broken (run verify-case): it cannot vouch for this log's length",
@@ -195,7 +204,7 @@ fn case_anchor(
         .nth(2)
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_default();
-    if folder != run_id {
+    if !crate::case::same_path(&folder, &run_id) {
         v.problems.push(format!(
             "the log is of run {run_id}, but it lies in the folder of run {folder}"
         ));
@@ -220,6 +229,9 @@ fn case_anchor(
     };
     let recorded = fin["details"]["audit_entries"].as_u64().unwrap_or(0);
     if recorded == 0 {
+        v.warnings.push(format!(
+            "run_finished of run {run_id} in the case log records no end of its log: not compared"
+        ));
         return;
     }
     if recorded > n {

@@ -212,6 +212,7 @@ EXIT CODES:
         /// Example: rakvor-out/logs/20261019T101500Z-a1b2c3
         log: PathBuf,
         /// RFC 3161 time-stamping authority.
+        /// It must sign with RSA: another token is not kept.
         /// Default: http://timestamp.digicert.com
         /// Example: --tsa-url https://freetsa.org/tsr
         #[arg(long, value_name = "URL", default_value = DEFAULT_TSA, verbatim_doc_comment, hide_default_value = true)]
@@ -464,6 +465,7 @@ struct ScanArgs {
     jurisdiction: String,
 
     /// RFC 3161 time-stamping authority for the audit chain head.
+    /// It must sign with RSA: another token is not kept and the timestamp stays pending.
     /// Default: http://timestamp.digicert.com
     /// Example: --tsa-url https://freetsa.org/tsr
     #[arg(long, value_name = "URL", default_value = DEFAULT_TSA, verbatim_doc_comment, hide_default_value = true)]
@@ -887,12 +889,14 @@ fn verify_case(
             return EXIT_ERROR;
         }
     };
+    // What the case says is shown, never obeyed: no control character reaches the terminal.
+    let plain = rv_hashinv_core::casepath::printable;
     let mut v = case::verify_case_with(&dir, anchors.as_deref());
     let rehashed = rehash.then(|| case::rehash_registry(&dir, allow_network_paths, &mut v));
     if v.problems.is_empty() {
         println!(
             "OK  case {}: {} case-log entries, {} registered items, {} runs verified: {}",
-            v.case_id,
+            plain(&v.case_id),
             v.entries,
             v.registry_items,
             v.runs,
@@ -908,15 +912,18 @@ fn verify_case(
                 r.checked, r.registered, r.matched
             );
         }
+        if !v.head.is_empty() {
+            println!("    final case-log entry: #{} {}", v.entries, v.head);
+        }
         println!("    note: {}", case::CASE_LOG_LIMIT);
         for w in &v.warnings {
-            println!("  warning: {}", w);
+            println!("  warning: {}", plain(w));
         }
         EXIT_OK
     } else {
-        println!("BROKEN  case {}: {}", v.case_id, dir.display());
+        println!("BROKEN  case {}: {}", plain(&v.case_id), dir.display());
         for p in &v.problems {
-            println!("  - {}", p);
+            println!("  - {}", plain(p));
         }
         println!(
             "    outputs: {} verified of {} recorded by the runs' audit logs",
@@ -928,9 +935,12 @@ fn verify_case(
                 r.checked, r.registered, r.matched
             );
         }
+        if !v.head.is_empty() {
+            println!("    final case-log entry: #{} {}", v.entries, v.head);
+        }
         println!("    note: {}", case::CASE_LOG_LIMIT);
         for w in &v.warnings {
-            println!("  warning: {}", w);
+            println!("  warning: {}", plain(w));
         }
         EXIT_FINDINGS
     }

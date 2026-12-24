@@ -332,7 +332,9 @@ impl Staged {
                 Ok(()) => return Ok(()),
                 // Windows: another program (a spreadsheet, a virus scanner) has the old file open.
                 Err(e)
-                    if e.kind() == std::io::ErrorKind::PermissionDenied
+                    // 32, 33: open or locked by another program.
+                    if (e.kind() == std::io::ErrorKind::PermissionDenied
+                        || cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)))
                         && started.elapsed() < Duration::from_secs(2) =>
                 {
                     std::thread::sleep(Duration::from_millis(100));
@@ -578,6 +580,14 @@ fn load_registry(dir: &Path) -> Result<Vec<RegistryItem>, CaseError> {
 impl Case {
     /// Opens an existing case and verifies it (exit-3 class error if broken).
     pub fn open(dir: &Path) -> Result<Case, CaseError> {
+        for rel in [CASE_FILE, CASE_LOG, REGISTRY_JSON, "runs"] {
+            crate::casepath::without_links(dir, rel).map_err(|e| {
+                CaseError::new(
+                    CaseErrorKind::Broken,
+                    format!("the case folder {}: {rel}: {e}", dir.display()),
+                )
+            })?;
+        }
         let v = load_case_json(dir)?;
         verify_log_and_registry(dir).map_err(|p| {
             CaseError::new(
@@ -630,13 +640,21 @@ impl Case {
         std::fs::create_dir_all(dir.join("evidence"))
             .map_err(|e| CaseError::io("cannot create", dir, e))?;
         let guard = lock(dir, w, LOCK_WAIT)?;
+        // Another tool can have created the case meanwhile. A log without case.json is what is left of one.
+        if !dir.join(CASE_FILE).exists() && case_log_exists(&dir.join(CASE_LOG))? {
+            return Err(CaseError::new(
+                CaseErrorKind::Broken,
+                format!(
+                    "{} has a case log but no {CASE_FILE}: refusing to create another case in it",
+                    dir.display()
+                ),
+            ));
+        }
         let body = json!({
             "schema": SCHEMA_CASE, "case_id": id, "jurisdiction": jurisdiction, "created_utc": utc_now(),
             "created_by": {"tool": w.tool, "version": w.version, "run_id": w.run_id, "actor": w.actor},
         });
         let bytes = crate::report::pretty(&body);
-        // Before case.json: a refused log must not leave half a case behind.
-        case_log_exists(&dir.join(CASE_LOG))?;
         let p = dir.join(CASE_FILE);
         match OpenOptions::new().write(true).create_new(true).open(&p) {
             Ok(mut f) => f
@@ -947,6 +965,8 @@ pub fn registry_csv(items: &[RegistryItem]) -> String {
 pub struct CaseVerification {
     pub case_id: String,
     pub entries: u64,
+    /// Hash of the last entry of the case log: a copy kept outside the case shows a later rewrite.
+    pub head: String,
     pub registry_items: usize,
     pub runs: usize,
     /// Output files recorded by the runs' audit logs, and how many of them were re-hashed and match.
@@ -959,7 +979,7 @@ pub struct CaseVerification {
 }
 
 /// What no check of a case folder can show; every `verify-case` prints it.
-pub const CASE_LOG_LIMIT: &str = "entries removed from the end of the case log together with their run folders cannot be detected";
+pub const CASE_LOG_LIMIT: &str = "a case whose logs were all rewritten, or cut at the end with their run folders, cannot be told from an original: compare the final hash with a copy kept elsewhere";
 
 /// Full check of a case folder: case log chain, registry digest, each run's audit chain (and timestamps), the
 /// cross-links (case_linked ↔ run_started) and that the audit head recorded at run_finished is the run's
@@ -995,7 +1015,10 @@ pub fn verify_case_with(
         }
     }
     match verify_log_and_registry(dir) {
-        Ok(s) => v.entries = s.entries,
+        Ok(s) => {
+            v.entries = s.entries;
+            v.head = s.head;
+        }
         Err(p) => {
             v.problems.extend(p);
             if !dir.join(CASE_LOG).is_file() {
@@ -1003,7 +1026,12 @@ pub fn verify_case_with(
             }
         }
     }
-    v.registry_items = load_registry(dir).map(|i| i.len()).unwrap_or(0);
+    let items = load_registry(dir).unwrap_or_else(|e| {
+        v.problems.push(e.message);
+        vec![]
+    });
+    v.registry_items = items.len();
+    check_registry_csv(dir, &items, &mut v);
     let all = read_entries(&dir.join(CASE_LOG));
     let mut started: BTreeMap<String, (String, String, String)> = BTreeMap::new(); // run_id -> (run_dir, entry hash, tool)
     let mut finished: BTreeMap<String, Value> = BTreeMap::new();
@@ -1011,6 +1039,11 @@ pub fn verify_case_with(
         let rid = e["run_id"].as_str().unwrap_or_default().to_string();
         match e["action"].as_str() {
             Some("run_started") => {
+                if started.contains_key(&rid) {
+                    v.problems.push(format!(
+                        "case log: run {rid} is announced twice, only its last folder is checked"
+                    ));
+                }
                 started.insert(
                     rid,
                     (
@@ -1019,7 +1052,10 @@ pub fn verify_case_with(
                             .unwrap_or_default()
                             .to_string(),
                         e["entry_hash"].as_str().unwrap_or_default().to_string(),
-                        e["tool"].as_str().unwrap_or_default().to_string(),
+                        e["details"]["tool"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_string(),
                     ),
                 );
             }
@@ -1036,8 +1072,22 @@ pub fn verify_case_with(
         }
     }
     v.runs = started.len();
+    for i in &items {
+        let run = &i.registered_by.run_id;
+        if !started.contains_key(run) {
+            v.problems.push(format!(
+                "{}: registered by run {}, which the case log does not announce",
+                i.evidence_id, run
+            ));
+        }
+    }
     let mut unchecked_tsa = 0;
     for (rid, (run_dir, started_hash, tool)) in &started {
+        if tool.is_empty() {
+            v.problems.push(format!(
+                "run {rid}: run_started in the case log names no tool"
+            ));
+        }
         let folder = crate::casepath::run_folder(dir, run_dir, tool, rid).and_then(|_| {
             crate::casepath::without_links(dir, &format!("{run_dir}/logs/audit.jsonl"))
         });
@@ -1056,6 +1106,14 @@ pub fn verify_case_with(
             if fin.is_none() || recorded_entries > 0 {
                 v.problems
                     .push(format!("run {}: {} is missing", rid, audit_path.display()));
+            } else if fin.is_some_and(|f| f["status"] == "failed") {
+                v.warnings.push(format!(
+                    "run {rid}: it failed before it had a log: nothing of it was checked"
+                ));
+            } else {
+                v.problems.push(format!(
+                    "run {rid}: it has no audit.jsonl, but the case log does not say that it failed"
+                ));
             }
             continue;
         }
@@ -1085,6 +1143,7 @@ pub fn verify_case_with(
                 .problems
                 .push(format!("run {}: audit.jsonl has no case_linked entry", rid)),
         }
+        check_registrations(rid, &audit_path, &items, &all, &mut v);
         let tokens = crate::trust::verify_timestamps_with(&audit_path, tsa_anchors);
         if tsa_anchors.is_none() {
             unchecked_tsa += tokens.covers.len();
@@ -1125,6 +1184,9 @@ pub fn verify_case_with(
             continue;
         };
         if recorded_entries == 0 {
+            v.problems.push(format!(
+                "run {rid}: it has a log, but run_finished in the case log records no end of it"
+            ));
             continue;
         }
         let at = heads.iter().find(|e| e.seq == recorded_entries);
@@ -1150,31 +1212,164 @@ pub fn verify_case_with(
             unchecked_tsa
         ));
     }
-    // Run folders that the case log never announced. Links are named, not followed.
-    let entries = |p: &Path| std::fs::read_dir(p).into_iter().flatten().flatten();
-    let is_link = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_symlink());
-    if crate::casepath::without_links(dir, "runs").is_err() {
-        v.problems.push("runs is a link, not followed".into());
-        return v;
+    unannounced_runs(dir, started.values().map(|(run_dir, ..)| run_dir), &mut v);
+    v
+}
+
+/// `evidence/registry.csv` is the copy for people: no digest covers it, so it is compared with the registry.
+fn check_registry_csv(dir: &Path, items: &[RegistryItem], v: &mut CaseVerification) {
+    let path = match crate::casepath::without_links(dir, REGISTRY_CSV) {
+        Ok(p) => p,
+        Err(e) => {
+            v.problems.push(format!("{REGISTRY_CSV}: {e}"));
+            return;
+        }
+    };
+    let what = match std::fs::read(&path) {
+        Ok(b) if b == registry_csv(items).as_bytes() => return,
+        Ok(_) => "differs from registry.json: do not rely on it".to_string(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && items.is_empty() => return,
+        Err(e) => format!("cannot be read ({e})"),
+    };
+    v.warnings.push(format!("{REGISTRY_CSV} {what}"));
+}
+
+/// Compares the registry with the log of the run that registered each item: the hash the run read (`item_hashed`)
+/// must be the registered one, and each registration in the run's log must be in the case log. So the registry and
+/// the case log cannot be changed together while the run's log stays as it was. One streaming pass.
+fn check_registrations(
+    rid: &str,
+    audit_path: &Path,
+    items: &[RegistryItem],
+    case_log: &[Value],
+    v: &mut CaseVerification,
+) {
+    use std::io::BufRead;
+    let mut mine: BTreeMap<u64, Vec<&RegistryItem>> = BTreeMap::new();
+    for i in items.iter().filter(|i| i.registered_by.run_id == rid) {
+        mine.entry(i.registered_by.audit_seq).or_default().push(i);
     }
-    for t in entries(&dir.join("runs")) {
-        let tool = t.file_name().to_string_lossy().into_owned();
-        if is_link(&t) {
-            v.problems
-                .push(format!("runs/{} is a link, not followed", tool));
+    let file = match std::fs::File::open(audit_path) {
+        Ok(f) => f,
+        Err(e) => {
+            v.problems.push(format!(
+                "run {rid}: audit.jsonl cannot be read ({e}): its registrations were not compared"
+            ));
+            return;
+        }
+    };
+    let last_name = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+    // The digest the run read back can already be the one of a later registration by another run.
+    let recorded = |seq: u64, id: &str, digest: &str| {
+        let at = usize::try_from(seq).ok()?.checked_sub(1)?;
+        let e = case_log.get(at)?;
+        let ids = e["details"]["evidence_ids"].as_array()?;
+        (e["action"] == "evidence_registered"
+            && e["run_id"] == rid
+            && ids.iter().any(|x| x == id)
+            && case_log[at..]
+                .iter()
+                .any(|x| x["details"]["registry_sha256"] == digest))
+        .then_some(())
+    };
+    for line in std::io::BufReader::new(file).lines() {
+        let Ok(e) = line
+            .map_err(|_| ())
+            .and_then(|l| serde_json::from_str::<Value>(&l).map_err(|_| ()))
+        else {
+            continue; // the chain was verified: only blank lines are left
+        };
+        let action = e["action"].as_str().unwrap_or_default();
+        if action == "evidence_registered" {
+            let d = &e["details"];
+            let id = d["evidence_id"].as_str().unwrap_or_default();
+            if let Some(seq) = d["case_log_seq"].as_u64()
+                && recorded(seq, id, d["registry_sha256"].as_str().unwrap_or_default()).is_none()
+            {
+                v.problems.push(format!(
+                    "run {rid}: its log registers {id}, but entry #{seq} of the case log does not agree"
+                ));
+            }
+        }
+        if action != "item_hashed" {
             continue;
         }
-        for r in entries(&t.path()) {
-            let name = r.file_name().to_string_lossy().into_owned();
-            if !started.contains_key(&name) {
+        for i in mine
+            .remove(&e["seq"].as_u64().unwrap_or(0))
+            .unwrap_or_default()
+        {
+            let hashes: BTreeMap<String, String> =
+                serde_json::from_value(e["details"]["hashes"].clone()).unwrap_or_default();
+            let path = e["item"].as_str().unwrap_or_default();
+            let same_file = if Path::new(path).is_absolute() {
+                same_path(&normalize_path(Path::new(path)), &i.path)
+            } else {
+                last_name(path).eq_ignore_ascii_case(&last_name(&i.path))
+            };
+            if hashes != i.hashes || !same_file {
                 v.problems.push(format!(
-                    "runs/{}/{} is not announced in the case log (its entries were removed, or the folder was added)",
-                    tool, name
+                    "{}: the registry differs from what run {rid} recorded when it registered it",
+                    i.evidence_id
                 ));
             }
         }
     }
-    v
+    for i in mine.values().flatten() {
+        v.problems.push(format!(
+            "{}: run {rid} registered it, but its log has no such entry",
+            i.evidence_id
+        ));
+    }
+}
+
+/// Run folders that the case log never announced: compared by their whole path, so a copy of a run under another
+/// tool's name is named too. Links are named, not followed; a folder that cannot be listed is a problem.
+fn unannounced_runs<'a>(
+    dir: &Path,
+    announced: impl Iterator<Item = &'a String>,
+    v: &mut CaseVerification,
+) {
+    let key = |p: &str| {
+        if cfg!(windows) {
+            p.to_lowercase()
+        } else {
+            p.to_string()
+        }
+    };
+    let announced: std::collections::BTreeSet<String> = announced.map(|p| key(p)).collect();
+    if let Err(e) = crate::casepath::without_links(dir, "runs") {
+        v.problems.push(e);
+        return;
+    }
+    let mut todo = vec!["runs".to_string()];
+    while let Some(rel) = todo.pop() {
+        let entries = match crate::casepath::list(&dir.join(&rel)) {
+            Ok(e) => e,
+            Err(e) => {
+                v.problems.push(format!(
+                    "{rel} cannot be listed ({e}): run folders that the case log does not announce were not looked for"
+                ));
+                continue;
+            }
+        };
+        for e in entries {
+            let name = format!("{}/{}", rel, e.file_name().to_string_lossy());
+            match e.file_type() {
+                Ok(t) if t.is_symlink() => {
+                    v.problems.push(format!("{name} is a link, not followed"));
+                }
+                Ok(t) if t.is_file() => v
+                    .warnings
+                    .push(format!("{name}: a file that is not part of a run")),
+                Ok(_) if rel == "runs" => todo.push(name),
+                Ok(_) if announced.contains(&key(&name)) => {}
+                Ok(_) => v.problems.push(format!(
+                    "{name} is not announced in the case log (its entries were removed, or the folder was added)"
+                )),
+                Err(e) => v.problems.push(format!("{name} cannot be read ({e})")),
+            }
+        }
+    }
 }
 
 /// What `verify-case --rehash` found.
@@ -1193,8 +1388,8 @@ pub struct Rehash {
 /// latest registration; earlier ones are reported as superseded. Differences go to `v.problems` (exit 3),
 /// unreachable or unreadable files to `v.warnings`.
 ///
-/// A network or device path in the registry is opened only with `network`: the path was written by whoever made the
-/// case, and opening it contacts that computer.
+/// A network path in the registry is opened only with `network`: the path was written by whoever made the case, and
+/// opening it contacts that computer. A device path, or a link whose target cannot be read, is never opened.
 pub fn rehash_registry(dir: &Path, network: bool, v: &mut CaseVerification) -> Rehash {
     let items = match load_registry(dir) {
         Ok(i) => i,
@@ -1220,11 +1415,17 @@ pub fn rehash_registry(dir: &Path, network: bool, v: &mut CaseVerification) -> R
             continue;
         }
         let path = PathBuf::from(&item.path);
-        if !network && crate::casepath::classify_followed(&path) != PathClass::Local {
-            v.warnings.push(format!(
-                "{} {}: network or device path: not re-hashed (allow it with --allow-network-paths)",
-                item.evidence_id, item.path
-            ));
+        let why = match crate::casepath::classify_followed(&path) {
+            PathClass::Local => None,
+            PathClass::Network if network => None,
+            PathClass::Network => {
+                Some("network path: not re-hashed (allow it with --allow-network-paths)")
+            }
+            PathClass::Device => Some("device path, or a link that cannot be read: not re-hashed"),
+        };
+        if let Some(why) = why {
+            v.warnings
+                .push(format!("{} {}: {}", item.evidence_id, item.path, why));
             continue;
         }
         if !path.is_file() {
@@ -1311,8 +1512,13 @@ impl Case {
     /// path was written by whoever made the case: it is used only when `inputs` name the file or a folder above it.
     pub fn input_path(&self, item: &RegistryItem, inputs: &[PathBuf]) -> Result<PathBuf, String> {
         let path = PathBuf::from(&item.path);
-        let named =
-            |i: &PathBuf| path.starts_with(i) || same_path(&i.to_string_lossy(), &item.path);
+        // Compared without `..`: a path that leaves the folder the examiner named is not below it.
+        let plain = PathBuf::from(normalize_path(&path));
+        let named = |i: &PathBuf| {
+            let i = PathBuf::from(normalize_path(i));
+            let above = |a: &Path| same_path(&a.to_string_lossy(), &i.to_string_lossy());
+            plain.ancestors().any(above)
+        };
         if crate::casepath::classify_followed(&path) == PathClass::Local || inputs.iter().any(named)
         {
             return Ok(path);
@@ -1415,7 +1621,7 @@ mod tests {
         assert_eq!(again.find_by_path("/b").unwrap().evidence_id, "E0003");
         let csv = std::fs::read_to_string(dir.join(REGISTRY_CSV)).unwrap();
         assert!(csv.starts_with("evidence_id,path,size,sha256,run_id\nE0001,/a,1,aa,R1\n"));
-        assert!(verify_case(&dir).problems.is_empty());
+        assert!(verify_log_and_registry(&dir).is_ok());
         // Wrong case id is a usage error.
         assert_eq!(
             preflight(&dir, Some("OTHER"), &[]).unwrap_err().kind,
@@ -1474,7 +1680,7 @@ mod tests {
             assert_eq!(&std::fs::read(other).unwrap(), bytes, "{f}");
             assert_ne!(&std::fs::read(dir.join(f)).unwrap(), bytes, "{f}");
         }
-        assert!(verify_case(&dir).problems.is_empty());
+        assert!(verify_log_and_registry(&dir).is_ok());
         assert!(!dir.join("evidence/.registry.json.R2.tmp").exists());
 
         // Something else where the CSV goes: refused, and the case stays intact and usable.
@@ -1483,10 +1689,10 @@ mod tests {
         std::fs::create_dir(&csv).unwrap();
         let e = c.register(&w("R3"), &[reg("/c", "cc")]).unwrap_err();
         assert!(e.message.contains("registry.csv"), "{}", e.message);
-        assert!(verify_case(&dir).problems.is_empty());
+        assert!(verify_log_and_registry(&dir).is_ok());
         std::fs::remove_dir(&csv).unwrap();
         c.register(&w("R4"), &[reg("/c", "cc")]).unwrap();
-        assert!(verify_case(&dir).problems.is_empty());
+        assert!(verify_log_and_registry(&dir).is_ok());
     }
 
     #[test]

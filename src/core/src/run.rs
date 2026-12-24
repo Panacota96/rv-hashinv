@@ -1315,6 +1315,10 @@ mod tests {
         }
     }
 
+    fn go_ok(c: &RunConfig) -> RunSummary {
+        run(c, &mut |_| {}, &AtomicBool::new(false)).unwrap()
+    }
+
     fn case_log(case: &Path) -> Vec<Value> {
         std::fs::read_to_string(case.join(case::CASE_LOG))
             .unwrap()
@@ -1570,6 +1574,38 @@ mod tests {
             restore();
         }
 
+        // The folder of the same run under another tool's name: as the recorded one, and as a copy beside it.
+        rewrite_case_log(&case, |e| {
+            for x in e.iter_mut().filter(|x| x["action"] == "run_started") {
+                let dir = x["details"]["run_dir"].as_str().unwrap().to_string();
+                x["details"]["run_dir"] = json!(dir.replace("rv-hashinv", "rv-pdfauth"));
+            }
+        });
+        problems("not the one of this tool and run");
+        restore();
+        let run_id = s.report_dir.parent().unwrap().file_name().unwrap();
+        let copy = case.join("runs").join("rv-pdfauth").join(run_id);
+        std::fs::create_dir_all(&copy).unwrap();
+        problems("is not announced");
+        std::fs::remove_dir_all(case.join("runs").join("rv-pdfauth")).unwrap();
+
+        // What a file manager leaves behind breaks nothing.
+        let left = case.join("runs").join("rv-hashinv").join(".DS_Store");
+        std::fs::write(&left, "x").unwrap();
+        let v = case::verify_case(&case);
+        assert!(v.problems.is_empty(), "{:?}", v.problems);
+        assert!(v.warnings.iter().any(|w| w.contains(".DS_Store")));
+        std::fs::remove_file(&left).unwrap();
+
+        // The end of the run's log is not recorded any more.
+        rewrite_case_log(&case, |e| {
+            for x in e.iter_mut().filter(|x| x["action"] == "run_finished") {
+                x["details"]["audit_entries"] = json!(0);
+            }
+        });
+        problems("records no end of it");
+        restore();
+
         // The end of the run removed from the case log, then the whole run.
         rewrite_case_log(&case, |e| e.retain(|x| x["action"] != "run_finished"));
         problems("has no run_finished for it");
@@ -1603,6 +1639,68 @@ mod tests {
         assert!(case::verify_case(&case).problems.is_empty());
     }
 
+    /// Changes the registry and makes the case log agree with it.
+    fn rewrite_registry(case: &Path, edit: impl Fn(&mut Value)) {
+        let path = case.join(case::REGISTRY_JSON);
+        let mut reg: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edit(&mut reg);
+        let bytes = crate::report::pretty(&reg);
+        std::fs::write(&path, &bytes).unwrap();
+        let digest = crate::hash::hash_bytes(&bytes, HashAlgo::Sha256);
+        rewrite_case_log(case, |e| {
+            for x in e
+                .iter_mut()
+                .filter(|x| x["details"]["registry_sha256"].is_string())
+            {
+                x["details"]["registry_sha256"] = json!(digest);
+            }
+        });
+    }
+
+    /// Evidence replaced after the intake, with the registry and the case log changed to match: the log of the
+    /// intake run still holds what was read.
+    #[test]
+    fn the_registry_is_compared_with_the_run_that_registered_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ev = sample_copy(tmp.path());
+        let case = tmp.path().join("case");
+        go_ok(&case_cfg(&case, CaseRole::Intake, vec![ev.clone()]));
+        let intact = |v: &case::CaseVerification| v.problems.is_empty() && v.warnings.is_empty();
+        assert!(intact(&case::verify_case(&case)));
+        let before = case::verify_case(&case).head;
+        let has = |what: &str| {
+            let v = case::verify_case(&case);
+            v.problems.iter().any(|p| p.contains(what))
+        };
+        rewrite_registry(&case, |r| {
+            r["items"][0]["hashes"]["sha256"] = json!("00".repeat(32));
+        });
+        assert!(case::verify_log_and_registry(&case).is_ok());
+        assert!(has("E0001: the registry differs from what run"));
+        assert!(has("does not agree"));
+        assert_ne!(case::verify_case(&case).head, before);
+
+        // Attributed to an entry, or a run, that does not hold it.
+        rewrite_registry(&case, |r| {
+            r["items"][0]["registered_by"]["audit_seq"] = json!(1)
+        });
+        assert!(has("its log has no such entry"));
+        rewrite_registry(&case, |r| {
+            r["items"][0]["registered_by"]["run_id"] = json!("R-other")
+        });
+        assert!(has("which the case log does not announce"));
+
+        // The copy for people.
+        let case = tmp.path().join("case-2");
+        go_ok(&case_cfg(&case, CaseRole::Intake, vec![ev]));
+        let csv = case.join(case::REGISTRY_CSV);
+        let text = std::fs::read_to_string(&csv).unwrap();
+        std::fs::write(&csv, text.replacen("E0001", "E0009", 1)).unwrap();
+        let v = case::verify_case(&case);
+        assert!(v.problems.is_empty(), "{:?}", v.problems);
+        assert!(v.warnings.iter().any(|w| w.contains("registry.csv")));
+    }
+
     /// The registry of a case from someone else names a file on another computer.
     #[test]
     fn a_network_path_in_the_registry_is_not_opened_by_itself() {
@@ -1622,6 +1720,27 @@ mod tests {
             PathBuf::from(path)
         );
         assert!(c.input_path(&c.items[1].clone(), &[]).is_ok());
+
+        // A run and a re-hash refuse it by themselves.
+        rewrite_registry(&dir, |r| r["items"][0]["path"] = json!(path));
+        let mut a = case_cfg(&dir, CaseRole::Analysis, vec![]);
+        a.case_id = None;
+        let e = go(&a).unwrap_err();
+        assert!(e.contains("not opened by itself"), "{e}");
+        let mut v = case::CaseVerification::default();
+        let r = case::rehash_registry(&dir, false, &mut v);
+        assert_eq!((r.registered, r.checked), (3, 2));
+        assert!(v.warnings[0].contains("--allow-network-paths"));
+
+        // A folder of the case that is a link: nothing of it is read.
+        let (evidence, moved) = (dir.join("evidence"), tmp.path().join("moved"));
+        std::fs::rename(&evidence, &moved).unwrap();
+        crate::casepath::tests::link_dir(&moved, &evidence);
+        assert!(case::verify_case(&dir).problems[0].contains("is a link"));
+        assert!(Case::open(&dir).is_err());
+        std::fs::remove_dir(&evidence)
+            .or_else(|_| std::fs::remove_file(&evidence))
+            .unwrap();
     }
 
     #[test]

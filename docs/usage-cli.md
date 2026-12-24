@@ -155,6 +155,7 @@ Options:
 
       --tsa-url <URL>
           RFC 3161 time-stamping authority for the audit chain head.
+          It must sign with RSA: another token is not kept and the timestamp stays pending.
           Default: http://timestamp.digicert.com
           Example: --tsa-url https://freetsa.org/tsr
 
@@ -378,6 +379,7 @@ Arguments:
 Options:
       --tsa-url <URL>
           RFC 3161 time-stamping authority.
+          It must sign with RSA: another token is not kept.
           Default: http://timestamp.digicert.com
           Example: --tsa-url https://freetsa.org/tsr
 

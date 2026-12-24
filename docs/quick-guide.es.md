@@ -259,7 +259,8 @@ TSA nunca se verifica.
    OK  case CASE-2026-014: 4 case-log entries, 3 registered items, 1 runs verified: D:\cases\CASE-2026-014
        outputs: 38 verified of 38 recorded by the runs' audit logs
        re-hashed 3 of 3 registered items: 3 match the registry
-       note: entries removed from the end of the case log together with their run folders cannot be detected
+       final case-log entry: #4 9f2c…
+       note: a case whose logs were all rewritten, or cut at the end with their run folders, cannot be told from an original: compare the final hash with a copy kept elsewhere
    ```
 
 **Qué escribe:** nada. Solo lee.

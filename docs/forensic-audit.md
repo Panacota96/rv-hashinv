@@ -131,7 +131,7 @@ sequenceDiagram
 - Offline or air-gapped: the run still completes. When the network is back, `rv-hashinv timestamp <log folder>`
   re-verifies the chain and appends `timestamp_obtained` — earlier entries are never rewritten.
 - A token whose signature does not verify when it arrives is not kept; the timestamp stays pending. Only RSA
-  signatures are supported.
+  signatures are supported: with an authority that signs otherwise it stays pending every time.
 - The TSA receives the chain head itself: the `entry_hash` of entry `#N` (already a SHA-256 digest) is the
   message imprint of the request (hash algorithm SHA-256); it is not hashed a second time.
 - `verify-log` checks each token: imprint = stored head, and entry `#N` still exists with that hash (a missing

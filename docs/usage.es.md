@@ -136,6 +136,10 @@ OK  case CASE-2026-014: 4 case-log entries, 3 registered items, 1 runs verified:
 Un archivo que difiere aparece como `E0002 <path>: sha256 differs from the registry (registered …, now …)` y el código
 de salida es 3; un archivo no accesible desde este equipo es una advertencia, no un fallo.
 
+Una ruta en una carpeta compartida de red la escribió quien creó el caso, así que ninguna herramienta la abre por sí
+sola. `verify-case` la nombra y solo la abre con `--allow-network-paths`. Una ejecución que toma su evidencia del
+registro se detiene y dice de qué elemento se trata: agregue ese archivo, o su carpeta, a las entradas.
+
 ### 2.4 Lo mismo desde la aplicación de escritorio
 
 Inicie **RV HashInv**, complete **Carpeta del caso** en la sección 1 (y **ID del caso** más la jurisdicción del
