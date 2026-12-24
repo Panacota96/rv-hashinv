@@ -154,12 +154,19 @@ fn open_case(cfg: &RunConfig, dir: &Path, run_id: &str) -> Result<(RunConfig, Ca
     let mut by_evidence = BTreeMap::new();
     for id in &ids {
         if let Some(it) = case.get(id) {
-            c.inputs.push(PathBuf::from(&it.path));
+            let path = case.input_path(it, &cfg.inputs)?;
+            if !c.inputs.contains(&path) {
+                c.inputs.push(path);
+            }
             by_evidence.insert(it.path.clone(), id.clone());
         }
     }
     if c.inputs.is_empty() && c.input_list.is_none() {
-        c.inputs = case.items.iter().map(|i| PathBuf::from(&i.path)).collect();
+        c.inputs = case
+            .items
+            .iter()
+            .map(|i| case.input_path(i, &[]))
+            .collect::<Result<_, _>>()?;
     }
     let run_rel = format!("runs/{}/{}", cfg.tool_name, run_id);
     let run_dir = dir.join("runs").join(&cfg.tool_name).join(run_id);
@@ -1504,6 +1511,117 @@ mod tests {
         let audit = std::fs::read_to_string(&ap).unwrap();
         std::fs::write(&ap, audit.replacen("\"tester\"", "\"mallory\"", 1)).unwrap();
         assert!(!case::verify_case(&case).problems.is_empty());
+    }
+
+    /// Re-chains the case log after `edit` changed its entries: what someone who wants to deceive would do.
+    fn rewrite_case_log(case: &Path, edit: impl Fn(&mut Vec<Value>)) {
+        let mut entries = case_log(case);
+        edit(&mut entries);
+        let mut prev = entries[0]["prev_entry_hash"].clone();
+        let mut text = String::new();
+        for (i, e) in entries.iter_mut().enumerate() {
+            e["seq"] = json!(i + 1);
+            e["prev_entry_hash"] = prev.clone();
+            let map = e.as_object_mut().unwrap();
+            map.remove("entry_hash");
+            let hash = crate::audit::entry_hash(map);
+            prev = json!(hash);
+            map.insert("entry_hash".into(), prev.clone());
+            text.push_str(&serde_json::to_string(&map).unwrap());
+            text.push('\n');
+        }
+        std::fs::write(case.join(case::CASE_LOG), text).unwrap();
+    }
+
+    /// A case that someone changed and re-chained: nothing outside it is opened, and what was removed is reported.
+    #[test]
+    fn a_hostile_case_is_reported_and_its_paths_are_not_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ev = sample_copy(tmp.path());
+        let case = tmp.path().join("case");
+        let go = |c: &RunConfig| run(c, &mut |_| {}, &AtomicBool::new(false));
+        let s = go(&case_cfg(&case, CaseRole::Intake, vec![ev.clone()])).unwrap();
+        let problems = |what: &str| {
+            let v = case::verify_case(&case);
+            assert!(
+                v.problems.iter().any(|p| p.contains(what)),
+                "{what}: {:?}",
+                v.problems
+            );
+        };
+        let v = case::verify_case(&case);
+        assert!(v.problems.is_empty() && v.warnings.is_empty(), "{v:?}");
+        let log = std::fs::read(case.join(case::CASE_LOG)).unwrap();
+        let restore = || std::fs::write(case.join(case::CASE_LOG), &log).unwrap();
+
+        // The recorded folder: a network path, a path outside the case, another run.
+        for dir in [
+            r"\\rakvor.invalid\share\x",
+            "../outside/x",
+            "C:/outside/x",
+            "runs/rv-hashinv/other",
+        ] {
+            rewrite_case_log(&case, |e| {
+                for x in e.iter_mut().filter(|x| x["action"] == "run_started") {
+                    x["details"]["run_dir"] = json!(dir);
+                }
+            });
+            problems("not opened");
+            restore();
+        }
+
+        // The end of the run removed from the case log, then the whole run.
+        rewrite_case_log(&case, |e| e.retain(|x| x["action"] != "run_finished"));
+        problems("has no run_finished for it");
+        restore();
+        rewrite_case_log(&case, |e| {
+            e.retain(|x| x["action"] != "run_finished" && x["action"] != "run_started")
+        });
+        problems("is not announced");
+        restore();
+
+        // A report that nobody recorded is named; the case still verifies.
+        let added = s.report_dir.join("second.html");
+        std::fs::write(&added, "x").unwrap();
+        let v = case::verify_case(&case);
+        assert!(v.problems.is_empty(), "{:?}", v.problems);
+        assert!(v.warnings.iter().any(|w| w.contains("reports/second.html")));
+        std::fs::remove_file(&added).unwrap();
+
+        // A review log that does not belong to the run, and an emptied run log.
+        let review = s.log_dir.join(crate::review::REVIEW_FILE);
+        std::fs::write(&review, "{}\n").unwrap();
+        problems("review.jsonl");
+        std::fs::remove_file(&review).unwrap();
+        let audit = s.log_dir.join("audit.jsonl");
+        let kept = std::fs::read(&audit).unwrap();
+        std::fs::write(&audit, "").unwrap();
+        assert!(!case::verify_case(&case).problems.is_empty());
+        let v = crate::verify::verify_log(&audit).unwrap();
+        assert!(v.problems[0].contains("no entries"), "{:?}", v.problems);
+        std::fs::write(&audit, kept).unwrap();
+        assert!(case::verify_case(&case).problems.is_empty());
+    }
+
+    /// The registry of a case from someone else names a file on another computer.
+    #[test]
+    fn a_network_path_in_the_registry_is_not_opened_by_itself() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ev = sample_copy(tmp.path());
+        let dir = tmp.path().join("case");
+        let go = |c: &RunConfig| run(c, &mut |_| {}, &AtomicBool::new(false));
+        go(&case_cfg(&dir, CaseRole::Intake, vec![ev])).unwrap();
+        let mut c = Case::open(&dir).unwrap();
+        let path = r"\\rakvor.invalid\share\photo.jpg";
+        c.items[0].path = path.into();
+        let item = c.items[0].clone();
+        let e = c.input_path(&item, &[]).unwrap_err();
+        assert!(e.contains("not opened by itself"), "{e}");
+        assert_eq!(
+            c.input_path(&item, &[PathBuf::from(path)]).unwrap(),
+            PathBuf::from(path)
+        );
+        assert!(c.input_path(&c.items[1].clone(), &[]).is_ok());
     }
 
     #[test]

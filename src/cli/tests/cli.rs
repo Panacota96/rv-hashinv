@@ -570,9 +570,8 @@ fn trust_timestamp_signature_and_custody_with_test_pki() {
         .stdout(predicate::str::contains("TSA signature valid"))
         .stdout(predicate::str::contains("chain not checked"))
         .stdout(
-            predicate::str::contains("covers entry").and(predicate::str::is_match(
-                r"truncation: entries up to #\d+ are anchored by the RFC 3161 timestamp \(timestamp-\d{5}\.json\); 3 entries after it \(timestamp_obtained, statistics_report_written, run_finished\) cannot be proven complete",
-            ).unwrap()),
+            predicate::str::contains("covers entry")
+                .and(predicate::str::contains("truncation not excluded")),
         );
     bin()
         .arg("verify-log")
@@ -584,6 +583,12 @@ fn trust_timestamp_signature_and_custody_with_test_pki() {
         .stdout(predicate::str::contains(
             "chain validated to O=Rakvor TEST,CN=Rakvor TEST CA",
         ))
+        .stdout(
+            predicate::str::is_match(
+                r"truncation: entries up to #\d+ are anchored by the RFC 3161 timestamp \(timestamp-\d{5}\.json\); 3 entries after it \(timestamp_obtained, statistics_report_written, run_finished\) cannot be proven complete",
+            )
+            .unwrap(),
+        )
         .stdout(predicate::str::contains("chain not checked").not());
     // Another CA does not vouch for this TSA.
     let other = tempfile::tempdir().unwrap();

@@ -197,6 +197,9 @@ pub struct OutputsCheck {
     pub skipped: Vec<Skipped>,
     /// `#<seq> <action>` of `*_written` entries whose shape this module does not know (ignored).
     pub unrecognised: Vec<String>,
+    /// Files in the run's `reports/` and `logs/` that no audit entry records (run-relative, sorted): added after the
+    /// run, or written by a version that did not record them. A signal, not a problem.
+    pub extra: Vec<String>,
     /// Algorithms actually re-computed (names as in the audit log).
     pub algorithms: BTreeSet<String>,
     /// Anything here means the run's outputs no longer match its audit log (exit 3).
@@ -246,6 +249,28 @@ impl OutputsCheck {
             ));
         }
         s
+    }
+
+    /// The files nobody recorded, one line each (the first 20, then how many more).
+    pub fn extra_lines(&self) -> Vec<String> {
+        const SHOWN: usize = 20;
+        let mut out: Vec<String> = self
+            .extra
+            .iter()
+            .take(SHOWN)
+            .map(|f| {
+                format!(
+                    "{f:?} is not recorded by the audit log: it may have been added after the run"
+                )
+            })
+            .collect();
+        if self.extra.len() > SHOWN {
+            out.push(format!(
+                "{} more files are not recorded by the audit log",
+                self.extra.len() - SHOWN
+            ));
+        }
+        out
     }
 
     /// `<file>: <reason>` for every skipped file.
@@ -411,6 +436,45 @@ pub fn scan_audit(path: &Path, keep: &[&str]) -> AuditScan {
     scan
 }
 
+/// A run-relative name as this system compares names.
+fn name_key(rel: &str) -> String {
+    if cfg!(windows) {
+        rel.to_lowercase()
+    } else {
+        rel.to_string()
+    }
+}
+
+/// Whether the tools write this file of `logs/` without recording it: the log itself, the review log, timestamps.
+fn is_log_file(rel: &str) -> bool {
+    rel.strip_prefix("logs/").is_some_and(|n| {
+        matches!(n, "audit.jsonl" | "audit.log" | "review.jsonl")
+            || (n.starts_with("timestamp-") && (n.ends_with(".tsr") || n.ends_with(".json")))
+    })
+}
+
+/// The files below `reports/` and `logs/` of `run` that are not in `recorded`. A link is named, not followed.
+fn extra_files(run: &Path, recorded: &BTreeSet<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut todo = vec!["reports".to_string(), "logs".to_string()];
+    while let Some(rel) = todo.pop() {
+        let dir = run.join(&rel);
+        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = format!("{}/{}", rel, e.file_name().to_string_lossy());
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(name);
+            } else if !recorded.contains(&name_key(&name)) && !is_log_file(&name) {
+                out.push(name);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 fn verify_index(layout: &RunLayout, index: RecordedIndex) -> OutputsCheck {
     let RecordedIndex {
         latest,
@@ -424,6 +488,9 @@ fn verify_index(layout: &RunLayout, index: RecordedIndex) -> OutputsCheck {
         ..Default::default()
     };
     c.recorded = latest.len();
+    if let Some(run) = layout.run_dir.as_deref() {
+        c.extra = extra_files(run, &latest.keys().map(|k| name_key(k)).collect());
+    }
     let mut roots: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
     for (file, (seq, rec)) in latest {
         let digests = match rec {

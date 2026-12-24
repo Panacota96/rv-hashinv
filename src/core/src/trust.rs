@@ -296,6 +296,9 @@ pub fn timestamp_head(
 ) -> Result<Timestamp, String> {
     let digest = crate::hash::hex_decode(head).ok_or("bad chain head")?;
     let (gen_time, der) = request_timestamp(&digest, url)?;
+    // The request may travel over plain http: a token whose signature does not verify is not kept.
+    verify_token(&der, &digest, None)
+        .map_err(|e| format!("the token from {} does not verify: {}", url, e))?;
     let file = format!("timestamp-{:05}.tsr", seq);
     std::fs::write(log_dir.join(&file), &der).map_err(|e| e.to_string())?;
     let ts = Timestamp {

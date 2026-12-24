@@ -372,9 +372,11 @@ rv-hashinv verify-log D:\cases\CASE-2026-014\runs\rv-hashinv\20261021T154339Z-6e
 #     not re-hashed: logs/timestamp-00022.tsr (RFC 3161 token: checked by the timestamp verification)
 ```
 
-La línea `truncation:` dice qué respalda la longitud del log. Una ejecución independiente con sello de tiempo imprime
+La línea `truncation:` dice qué respalda la longitud del log. Una ejecución independiente con sello de tiempo y
+`--tsa-ca` imprime
 `truncation: entries up to #22 are anchored by the RFC 3161 timestamp (timestamp-00022.json); 3 entries after it
-(timestamp_obtained, statistics_report_written, run_finished) cannot be proven complete`; una ejecución independiente
+(timestamp_obtained, statistics_report_written, run_finished) cannot be proven complete`; sin `--tsa-ca` imprime
+`truncation not excluded`, porque cualquiera puede crear un sello de tiempo; una ejecución independiente
 sin sello de tiempo imprime `truncation not detectable without a timestamp or case record`. Un log más corto que lo
 que indican su sello de tiempo o el registro del caso es `BROKEN` (`truncated: …`, salida 3).
 

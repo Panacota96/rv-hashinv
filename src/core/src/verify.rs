@@ -20,6 +20,9 @@ use std::path::{Path, PathBuf};
 /// Printed when nothing outside the log records its length.
 pub const NO_ANCHOR: &str = "truncation not detectable without a timestamp or case record";
 
+/// Printed when only a timestamp of an unchecked authority records the log's length.
+pub const UNCONFIRMED_ANCHOR: &str = "truncation not excluded: the timestamp's authority was not checked against a trusted list (use --tsa-ca)";
+
 /// What `verify-log` found.
 #[derive(Clone, Debug, Default)]
 pub struct LogVerification {
@@ -33,6 +36,8 @@ pub struct LogVerification {
     /// One line on truncation: what anchors the end of the log, or [`NO_ANCHOR`].
     pub truncation: String,
     pub warnings: Vec<String>,
+    /// Entries of the run's `review.jsonl` when it is present and verifies (None when there is none).
+    pub review_entries: Option<u64>,
     /// The re-hash of the outputs the log records (None when the chain is broken: nothing it records is trusted).
     pub outputs: Option<crate::outputs::OutputsCheck>,
 }
@@ -86,6 +91,12 @@ pub fn verify_log_with(
         ..Default::default()
     };
     match audit::verify(path) {
+        Ok(0) => {
+            v.problems.push(
+                "the log has no entries: a run writes at least one, so they were removed".into(),
+            );
+            return Ok(v);
+        }
         Ok(n) => v.entries = n,
         Err(p) if p.len() == 1 && p[0].starts_with("cannot open") => return Err(p[0].clone()),
         Err(p) => {
@@ -102,10 +113,11 @@ pub fn verify_log_with(
     // Anchors: (entry number, what vouches for it). The tokens are driven by the log's timestamp_obtained
     // entries (a recorded token whose .tsr or metadata is missing is a problem, never skipped); a covered entry
     // beyond the log's end is reported by verify_timestamps_with ("truncated: … which is not in the log").
+    // A token whose authority was not checked against a trusted list anchors nothing: anyone can make one.
     let mut anchors: Vec<(u64, String)> = tokens
         .covers
         .iter()
-        .filter(|(seq, _)| *seq <= n)
+        .filter(|(seq, _)| tsa_anchors.is_some() && *seq <= n)
         .map(|(seq, file)| {
             (
                 *seq,
@@ -113,6 +125,7 @@ pub fn verify_log_with(
             )
         })
         .collect();
+    let unconfirmed = tsa_anchors.is_none() && !tokens.covers.is_empty();
     // One line per token: with what its TSA signature and chain check established when every token verified.
     v.timestamps = if tokens.tokens.len() == tokens.listed.len() {
         tokens.tokens
@@ -123,12 +136,21 @@ pub fn verify_log_with(
     if let Some(case) = case_of_log_dir(&dir) {
         case_anchor(&case, &heads, n, &mut v, &mut anchors);
     }
+    // The review log (viewing after the run): chain integrity and the link to this run's audit chain.
+    match crate::review::verify(&dir) {
+        Ok(r) => v.review_entries = r,
+        Err(p) => v
+            .problems
+            .extend(p.into_iter().map(|x| format!("review.jsonl: {x}"))),
+    }
     let outputs = index.verify(&crate::outputs::RunLayout::of_log_dir(&dir));
     v.problems
         .extend(outputs.problems.iter().map(ToString::to_string));
+    v.warnings.extend(outputs.extra_lines());
     v.outputs = Some(outputs);
 
     v.truncation = match anchors.iter().max_by_key(|(s, _)| *s) {
+        None if unconfirmed => UNCONFIRMED_ANCHOR.to_string(),
         None => NO_ANCHOR.to_string(),
         Some((s, by)) if *s == n => {
             format!("truncation: the final entry #{} is anchored by {}", n, by)
@@ -168,6 +190,17 @@ fn case_anchor(
         return;
     }
     let run_id = heads.first().map(|e| e.run_id.clone()).unwrap_or_default();
+    let folder = normalize(&v.path)
+        .ancestors()
+        .nth(2)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_default();
+    if folder != run_id {
+        v.problems.push(format!(
+            "the log is of run {run_id}, but it lies in the folder of run {folder}"
+        ));
+        return;
+    }
     let case_entries = read_entries(&case_log);
     let mine = |action: &str| {
         case_entries
@@ -257,11 +290,8 @@ mod tests {
         std::fs::write(d.path().join("timestamp-00003.json"), meta.to_string()).unwrap();
         // The anchor itself (entry #3) is intact: only #4 is beyond it.
         let v = verify_log(&p).unwrap();
-        assert!(
-            v.truncation.contains("entries up to #3") && v.truncation.contains("1 entry after"),
-            "{}",
-            v.truncation
-        );
+        // Nobody vouches for the authority of this token: it is no anchor.
+        assert_eq!(v.truncation, UNCONFIRMED_ANCHOR);
         drop_last(&p);
         drop_last(&p);
         let v = verify_log(&p).unwrap();

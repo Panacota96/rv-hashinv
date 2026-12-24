@@ -375,9 +375,11 @@ rv-hashinv verify-log D:\cases\CASE-2026-014\runs\rv-hashinv\20261021T154339Z-6e
 #     not re-hashed: logs/timestamp-00022.tsr (RFC 3161 token: checked by the timestamp verification)
 ```
 
-La ligne `truncation:` indique ce qui garantit la longueur du journal. Une exécution seule avec horodatage affiche
+La ligne `truncation:` indique ce qui garantit la longueur du journal. Une exécution seule avec horodatage et
+`--tsa-ca` affiche
 `truncation: entries up to #22 are anchored by the RFC 3161 timestamp (timestamp-00022.json); 3 entries after it
-(timestamp_obtained, statistics_report_written, run_finished) cannot be proven complete` ; une exécution seule sans
+(timestamp_obtained, statistics_report_written, run_finished) cannot be proven complete` ; sans `--tsa-ca` elle affiche
+`truncation not excluded`, car n'importe qui peut créer un horodatage ; une exécution seule sans
 horodatage affiche `truncation not detectable without a timestamp or case record`. Un journal plus court que ne
 l'indiquent son horodatage ou la trace de l'affaire est `BROKEN` (`truncated: …`, sortie 3).
 

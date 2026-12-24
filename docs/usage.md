@@ -358,9 +358,10 @@ rv-hashinv verify-log D:\cases\CASE-2026-014\runs\rv-hashinv\20261021T154339Z-6e
 #     not re-hashed: logs/timestamp-00022.tsr (RFC 3161 token: checked by the timestamp verification)
 ```
 
-The last line says what vouches for the length of the log. A standalone run with a timestamp prints
+The last line says what vouches for the length of the log. A standalone run with a timestamp and `--tsa-ca` prints
 `truncation: entries up to #22 are anchored by the RFC 3161 timestamp (timestamp-00022.json); 3 entries after it
-(timestamp_obtained, statistics_report_written, run_finished) cannot be proven complete`; a standalone run without
+(timestamp_obtained, statistics_report_written, run_finished) cannot be proven complete`; without `--tsa-ca` it prints
+`truncation not excluded`, because anyone can make a timestamp; a standalone run without
 a timestamp prints `truncation not detectable without a timestamp or case record`. A log shorter than its
 timestamp or case record is `BROKEN` (`truncated: …`, exit 3).
 
