@@ -62,7 +62,11 @@ pub fn classify(text: &str) -> PathClass {
     if t.starts_with(r"\\") {
         return PathClass::Network;
     }
-    if windows && t.rsplit('\\').next().is_some_and(is_device_name) {
+    if windows
+        && t.rsplit('\\')
+            .next()
+            .is_some_and(|n| is_device_name(n) && !n.contains('.'))
+    {
         return PathClass::Device;
     }
     PathClass::Local
@@ -239,7 +243,7 @@ pub(crate) mod tests {
                 (r"\/server\share\a.jpg", Network),
                 ("//?/UNC/server/share/a.jpg", Network),
                 (r"C:\evidence\NUL", Device),
-                ("com1.txt", Device),
+                ("com1.txt", Local), // Windows says: `classify_followed` asks it
                 (r"C:\evidence\common.txt", Local),
                 (r"C:\evidence\com10", Local),
                 ("//?/C:/../UNC/server/share/a.jpg", Device),

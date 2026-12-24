@@ -1701,6 +1701,117 @@ mod tests {
         assert!(v.warnings.iter().any(|w| w.contains("registry.csv")));
     }
 
+    /// Writes the registry and adds an entry for it, as a tool would: nothing written before is changed.
+    fn append_registration(case: &Path, run: &str, ids: Value, edit: impl Fn(&mut Value)) {
+        let path = case.join(case::REGISTRY_JSON);
+        let mut reg: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edit(&mut reg);
+        let bytes = crate::report::pretty(&reg);
+        std::fs::write(&path, &bytes).unwrap();
+        let digest = crate::hash::hash_bytes(&bytes, HashAlgo::Sha256);
+        rewrite_case_log(case, |e| {
+            let mut x = e
+                .iter()
+                .find(|x| x["action"] == "evidence_registered")
+                .unwrap()
+                .clone();
+            x["run_id"] = json!(run);
+            x["details"]["evidence_ids"] = ids.clone();
+            x["details"]["added"] = json!([]);
+            x["details"]["registry_sha256"] = json!(digest);
+            e.push(x);
+        });
+    }
+
+    /// The registry replaced without touching anything the runs or the case log had recorded.
+    #[test]
+    fn a_registration_that_no_run_made_is_a_problem() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ev = sample_copy(tmp.path());
+        let case = tmp.path().join("case");
+        let cfg = case_cfg(&case, CaseRole::Intake, vec![ev.clone()]);
+        let first = go_ok(&cfg);
+        let mut files: Vec<_> = std::fs::read_dir(&ev)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.is_file())
+            .collect();
+        files.sort();
+        std::fs::write(&files[0], "replaced").unwrap();
+        let second = go_ok(&cfg);
+        let v = case::verify_case(&case);
+        assert!(v.problems.is_empty(), "honest case: {:?}", v.problems);
+
+        let saved: Vec<_> = [case::REGISTRY_JSON, case::CASE_LOG]
+            .map(|f| (case.join(f), std::fs::read(case.join(f)).unwrap()))
+            .into();
+        let restore = || {
+            for (p, b) in &saved {
+                std::fs::write(p, b).unwrap();
+            }
+        };
+        let has = |what: &str| {
+            assert!(case::verify_log_and_registry(&case).is_ok());
+            let v = case::verify_case(&case);
+            assert!(
+                v.problems.iter().any(|p| p.contains(what)),
+                "{what}: {:?}",
+                v.problems
+            );
+        };
+        let changed = |r: &Value| {
+            let items = r["items"].as_array().unwrap();
+            items
+                .iter()
+                .find(|i| i["registered_by"]["run_id"] == second.run_id.as_str())
+                .unwrap()
+                .clone()
+        };
+        // The first registration takes the place, and the origin, of the second one.
+        for drop_it in [true, false] {
+            append_registration(&case, &second.run_id, json!(["E0001"]), |r| {
+                let new = changed(r);
+                let items = r["items"].as_array_mut().unwrap();
+                let old = items.iter_mut().find(|i| i["path"] == new["path"]).unwrap();
+                old["hashes"] = new["hashes"].clone();
+                old["registered_by"] = new["registered_by"].clone();
+                if drop_it {
+                    items.retain(|i| i["evidence_id"] != new["evidence_id"]);
+                }
+            });
+            has("does not agree with the registration in the log of run");
+            has("the run's own log does not list");
+            if drop_it {
+                has("but it is not in the registry");
+            }
+            restore();
+        }
+        // An entry by a run that is not announced, and an item that nobody added.
+        append_registration(&case, "R-other", json!(["E0001"]), |_| {});
+        has("which the case log does not announce");
+        restore();
+        append_registration(&case, &second.run_id, json!(["E0099"]), |r| {
+            let mut new = changed(r);
+            new["evidence_id"] = json!("E0099");
+            r["items"].as_array_mut().unwrap().push(new);
+        });
+        has("does not say that it was added");
+        restore();
+
+        // The log of the registering run removed, and the run said to have failed.
+        let audit = first.log_dir.join("audit.jsonl");
+        std::fs::remove_file(&audit).unwrap();
+        rewrite_case_log(&case, |e| {
+            let end = e
+                .iter_mut()
+                .find(|x| x["action"] == "run_finished" && x["run_id"] == first.run_id.as_str());
+            let d = &mut end.unwrap()["details"];
+            d["status"] = json!("failed");
+            d["audit_entries"] = json!(0);
+        });
+        has("audit.jsonl is missing");
+    }
+
     /// The registry of a case from someone else names a file on another computer.
     #[test]
     fn a_network_path_in_the_registry_is_not_opened_by_itself() {

@@ -206,7 +206,7 @@ flowchart TB
 
    | Observation | Result |
    | --- | --- |
-   | A registered item whose path or hashes differ from what the run that registered it logged, or a registration in a run's log that the case log does not hold | problem |
+   | Registry, case log and the log of the registering run do not agree, in either direction: an item whose path, hashes or origin differ from what the run logged, an item that is missing or that no run added, a registration in one log that the other does not hold | problem |
    | A run folder that the case log does not announce | problem: its entries were removed, or the folder was added |
    | A run that finished, without `run_finished` in the case log | problem: the entry was removed, or the app stopped between the two writes |
    | A `run_dir` that is not this run's folder in the case, or a link on the way | problem; it is not opened |

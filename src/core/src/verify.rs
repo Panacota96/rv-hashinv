@@ -68,6 +68,25 @@ pub fn case_of_log_dir(log_dir: &Path) -> Option<PathBuf> {
         .then(|| root.to_path_buf())
 }
 
+/// A run folder of a case whose case.json is a link, no file or not readable: the comparison with the case log is not
+/// made, and that is said.
+fn unreadable_case_file(log_dir: &Path) -> Option<String> {
+    let abs = normalize(log_dir);
+    let runs = abs.parent()?.parent()?.parent()?;
+    if abs.file_name()? != "logs" || runs.file_name()? != "runs" {
+        return None;
+    }
+    let what = match std::fs::symlink_metadata(runs.parent()?.join(CASE_FILE)) {
+        Ok(m) if m.is_file() => return None,
+        Ok(_) => "is a link or not a regular file".to_string(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => format!("cannot be read ({e})"),
+    };
+    Some(format!(
+        "{CASE_FILE} {what}: this log was not compared with the case log"
+    ))
+}
+
 fn entries_count(n: u64) -> String {
     if n == 1 {
         "1 entry".into()
@@ -136,6 +155,9 @@ pub fn verify_log_with(
         tokens.listed
     };
 
+    if let Some(e) = unreadable_case_file(&dir) {
+        v.warnings.push(e);
+    }
     if let Some(case) = case_of_log_dir(&dir) {
         case_anchor(&case, &heads, n, &mut v, &mut anchors);
     }

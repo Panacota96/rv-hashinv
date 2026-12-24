@@ -473,6 +473,9 @@ fn extra_files(layout: &RunLayout, recorded: &BTreeSet<String>) -> (Vec<String>,
         ],
         None => vec![],
     };
+    if let (Some(rsmf), false) = (&layout.rsmf, todo.is_empty()) {
+        todo.push(("rsmf".into(), rsmf.clone()));
+    }
     // Beside those folders, in the run folder of a case.
     if let Some(run) = &layout.run_dir {
         match crate::casepath::list(run) {

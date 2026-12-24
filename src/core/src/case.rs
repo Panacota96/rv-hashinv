@@ -560,7 +560,8 @@ fn load_case_json(dir: &Path) -> Result<Value, CaseError> {
 }
 
 fn load_registry(dir: &Path) -> Result<Vec<RegistryItem>, CaseError> {
-    let p = dir.join(REGISTRY_JSON);
+    let p = crate::casepath::without_links(dir, REGISTRY_JSON)
+        .map_err(|e| CaseError::new(CaseErrorKind::Broken, format!("{REGISTRY_JSON}: {e}")))?;
     if !p.is_file() {
         return Ok(vec![]);
     }
@@ -617,7 +618,7 @@ impl Case {
         jurisdiction: &str,
         w: &Writer,
     ) -> Result<(Case, bool), CaseError> {
-        if dir.join(CASE_FILE).exists() {
+        if case_file_exists(&dir.join(CASE_FILE))? {
             let c = Case::open(dir)?;
             c.check_case_id(case_id)?;
             return Ok((c, false));
@@ -637,11 +638,19 @@ impl Case {
                 format!("unknown jurisdiction '{}': use co or fr", jurisdiction),
             ));
         }
+        for rel in ["evidence", "runs"] {
+            crate::casepath::without_links(dir, rel).map_err(|e| {
+                CaseError::new(
+                    CaseErrorKind::Broken,
+                    format!("{}: {rel}: {e}", dir.display()),
+                )
+            })?;
+        }
         std::fs::create_dir_all(dir.join("evidence"))
             .map_err(|e| CaseError::io("cannot create", dir, e))?;
         let guard = lock(dir, w, LOCK_WAIT)?;
         // Another tool can have created the case meanwhile. A log without case.json is what is left of one.
-        if !dir.join(CASE_FILE).exists() && case_log_exists(&dir.join(CASE_LOG))? {
+        if !case_file_exists(&dir.join(CASE_FILE))? && case_log_exists(&dir.join(CASE_LOG))? {
             return Err(CaseError::new(
                 CaseErrorKind::Broken,
                 format!(
@@ -1081,6 +1090,7 @@ pub fn verify_case_with(
             ));
         }
     }
+    check_added(&items, &all, &started, &mut v);
     let mut unchecked_tsa = 0;
     for (rid, (run_dir, started_hash, tool)) in &started {
         if tool.is_empty() {
@@ -1103,7 +1113,12 @@ pub fn verify_case_with(
         let fin = finished.get(rid);
         let recorded_entries = fin.and_then(|f| f["audit_entries"].as_u64()).unwrap_or(0);
         if !audit_path.is_file() {
-            if fin.is_none() || recorded_entries > 0 {
+            // A run that registered evidence had a log.
+            let registers = items.iter().any(|i| i.registered_by.run_id == *rid)
+                || all
+                    .iter()
+                    .any(|e| e["action"] == "evidence_registered" && e["run_id"] == rid.as_str());
+            if fin.is_none() || recorded_entries > 0 || registers {
                 v.problems
                     .push(format!("run {}: {} is missing", rid, audit_path.display()));
             } else if fin.is_some_and(|f| f["status"] == "failed") {
@@ -1234,9 +1249,65 @@ fn check_registry_csv(dir: &Path, items: &[RegistryItem], v: &mut CaseVerificati
     v.warnings.push(format!("{REGISTRY_CSV} {what}"));
 }
 
-/// Compares the registry with the log of the run that registered each item: the hash the run read (`item_hashed`)
-/// must be the registered one, and each registration in the run's log must be in the case log. So the registry and
-/// the case log cannot be changed together while the run's log stays as it was. One streaming pass.
+/// The registry holds exactly the items that the case log says were added, each registration by an announced run.
+fn check_added<T>(
+    items: &[RegistryItem],
+    case_log: &[Value],
+    started: &BTreeMap<String, T>,
+    v: &mut CaseVerification,
+) {
+    let mut added: std::collections::BTreeSet<&str> = Default::default();
+    for e in case_log
+        .iter()
+        .filter(|e| e["action"] == "evidence_registered")
+    {
+        let run = e["run_id"].as_str().unwrap_or_default();
+        if !started.contains_key(run) {
+            v.problems.push(format!(
+                "case log entry #{}: a registration by run {run}, which the case log does not announce",
+                e["seq"]
+            ));
+        }
+        for id in ids_of(&e["details"]["added"]) {
+            if !added.insert(id) {
+                v.problems
+                    .push(format!("{id}: the case log says twice that it was added"));
+            }
+        }
+    }
+    let held: std::collections::BTreeSet<&str> =
+        items.iter().map(|i| i.evidence_id.as_str()).collect();
+    if held.len() != items.len() {
+        v.problems
+            .push("the registry holds an evidence id twice".into());
+    }
+    for id in added.difference(&held) {
+        v.problems.push(format!(
+            "{id}: the case log says that it was registered, but it is not in the registry"
+        ));
+    }
+    for id in held.difference(&added) {
+        v.problems.push(format!(
+            "{id}: in the registry, but the case log does not say that it was added"
+        ));
+    }
+}
+
+fn ids_of(list: &Value) -> impl Iterator<Item = &str> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .map(|x| x.as_str().unwrap_or_default())
+}
+
+/// Compares the registry, the case log and the log of a run that registers, in both directions:
+/// - each item that names this run holds the path and hashes of the `item_hashed` entry it names;
+/// - each `evidence_registered` entry of the run's log is about an item of the registry: a new one names this run and
+///   the entry where it was hashed, a known one has the same path and content;
+/// - each registration of this run in the case log lists the same items as the run's log.
+///
+/// So the registry and the case log cannot be changed, or an entry added, while the runs' logs stay as they were.
+/// One streaming pass.
 fn check_registrations(
     rid: &str,
     audit_path: &Path,
@@ -1245,10 +1316,37 @@ fn check_registrations(
     v: &mut CaseVerification,
 ) {
     use std::io::BufRead;
+    type Ids = std::collections::BTreeSet<String>;
+    let by_id: BTreeMap<&str, &RegistryItem> =
+        items.iter().map(|i| (i.evidence_id.as_str(), i)).collect();
     let mut mine: BTreeMap<u64, Vec<&RegistryItem>> = BTreeMap::new();
     for i in items.iter().filter(|i| i.registered_by.run_id == rid) {
         mine.entry(i.registered_by.audit_seq).or_default().push(i);
     }
+    // Registrations of this run in the case log: seq -> (all ids, new ids), and the same from the run's own log.
+    let set = |x: &Value| ids_of(x).map(str::to_string).collect::<Ids>();
+    let expected: BTreeMap<u64, (Ids, Ids)> = case_log
+        .iter()
+        .filter(|e| e["action"] == "evidence_registered" && e["run_id"] == rid)
+        .map(|e| {
+            let d = &e["details"];
+            (
+                e["seq"].as_u64().unwrap_or(0),
+                (set(&d["evidence_ids"]), set(&d["added"])),
+            )
+        })
+        .collect();
+    let mut logged: BTreeMap<u64, (Ids, Ids)> = BTreeMap::new();
+    // Digest -> its last entry in the case log: the one a run read back can be that of a later registration.
+    let digests: BTreeMap<&str, u64> = case_log
+        .iter()
+        .filter_map(|e| {
+            Some((
+                e["details"]["registry_sha256"].as_str()?,
+                e["seq"].as_u64()?,
+            ))
+        })
+        .collect();
     let file = match std::fs::File::open(audit_path) {
         Ok(f) => f,
         Err(e) => {
@@ -1259,59 +1357,87 @@ fn check_registrations(
         }
     };
     let last_name = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or("").to_string();
-    // The digest the run read back can already be the one of a later registration by another run.
-    let recorded = |seq: u64, id: &str, digest: &str| {
-        let at = usize::try_from(seq).ok()?.checked_sub(1)?;
-        let e = case_log.get(at)?;
-        let ids = e["details"]["evidence_ids"].as_array()?;
-        (e["action"] == "evidence_registered"
-            && e["run_id"] == rid
-            && ids.iter().any(|x| x == id)
-            && case_log[at..]
-                .iter()
-                .any(|x| x["details"]["registry_sha256"] == digest))
-        .then_some(())
+    let same_file = |path: &str, i: &RegistryItem| {
+        if Path::new(path).is_absolute() {
+            same_path(&normalize_path(Path::new(path)), &i.path)
+        } else {
+            last_name(path).eq_ignore_ascii_case(&last_name(&i.path))
+        }
     };
+    // Input index -> the entry that hashed it. Only kept for a run that registers.
+    let keep = !expected.is_empty();
+    let mut hashed: BTreeMap<u64, (u64, BTreeMap<String, String>)> = BTreeMap::new();
+    let mut ended = false;
     for line in std::io::BufReader::new(file).lines() {
-        let Ok(e) = line
-            .map_err(|_| ())
-            .and_then(|l| serde_json::from_str::<Value>(&l).map_err(|_| ()))
-        else {
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                v.problems.push(format!(
+                    "run {rid}: audit.jsonl cannot be read ({e}): not all its registrations were compared"
+                ));
+                return;
+            }
+        };
+        let Ok(e) = serde_json::from_str::<Value>(&line) else {
             continue; // the chain was verified: only blank lines are left
         };
-        let action = e["action"].as_str().unwrap_or_default();
-        if action == "evidence_registered" {
-            let d = &e["details"];
-            let id = d["evidence_id"].as_str().unwrap_or_default();
-            if let Some(seq) = d["case_log_seq"].as_u64()
-                && recorded(seq, id, d["registry_sha256"].as_str().unwrap_or_default()).is_none()
-            {
-                v.problems.push(format!(
-                    "run {rid}: its log registers {id}, but entry #{seq} of the case log does not agree"
-                ));
+        let (d, seq) = (&e["details"], e["seq"].as_u64().unwrap_or(0));
+        let path = e["item"].as_str().unwrap_or_default();
+        match e["action"].as_str().unwrap_or_default() {
+            "run_finished" => ended = true,
+            "item_hashed" => {
+                let hashes: BTreeMap<String, String> =
+                    serde_json::from_value(d["hashes"].clone()).unwrap_or_default();
+                for i in mine.remove(&seq).unwrap_or_default() {
+                    if hashes != i.hashes || !same_file(path, i) {
+                        v.problems.push(format!(
+                            "{}: the registry differs from what run {rid} recorded when it registered it",
+                            i.evidence_id
+                        ));
+                    }
+                }
+                if keep && let Some(n) = d["index"].as_u64() {
+                    hashed.insert(n, (seq, hashes));
+                }
             }
-        }
-        if action != "item_hashed" {
-            continue;
-        }
-        for i in mine
-            .remove(&e["seq"].as_u64().unwrap_or(0))
-            .unwrap_or_default()
-        {
-            let hashes: BTreeMap<String, String> =
-                serde_json::from_value(e["details"]["hashes"].clone()).unwrap_or_default();
-            let path = e["item"].as_str().unwrap_or_default();
-            let same_file = if Path::new(path).is_absolute() {
-                same_path(&normalize_path(Path::new(path)), &i.path)
-            } else {
-                last_name(path).eq_ignore_ascii_case(&last_name(&i.path))
-            };
-            if hashes != i.hashes || !same_file {
-                v.problems.push(format!(
-                    "{}: the registry differs from what run {rid} recorded when it registered it",
-                    i.evidence_id
-                ));
+            "evidence_registered" => {
+                let id = d["evidence_id"].as_str().unwrap_or_default();
+                let new = d["new"].as_bool().unwrap_or(false);
+                let entry = d["case_log_seq"].as_u64().unwrap_or(0);
+                let digest = d["registry_sha256"].as_str().unwrap_or_default();
+                if digests.get(digest).is_none_or(|last| *last < entry) {
+                    v.problems.push(format!(
+                        "run {rid}: its log registers {id}, but entry #{entry} of the case log does not agree"
+                    ));
+                }
+                let at = logged.entry(entry).or_default();
+                at.0.insert(id.to_string());
+                if new {
+                    at.1.insert(id.to_string());
+                }
+                let read = d["index"].as_u64().and_then(|n| hashed.get(&n));
+                let agrees = by_id.get(id).is_some_and(|i| {
+                    let known = |(at, hashes): &(u64, BTreeMap<String, String>)| {
+                        if new {
+                            i.registered_by.run_id == rid && i.registered_by.audit_seq == *at
+                        } else {
+                            let mut common = hashes
+                                .iter()
+                                .filter_map(|(a, h)| Some((h, i.hashes.get(a)?)))
+                                .peekable();
+                            common.peek().is_some()
+                                && common.all(|(a, b)| a.eq_ignore_ascii_case(b))
+                        }
+                    };
+                    same_file(path, i) && read.is_some_and(known)
+                });
+                if !agrees {
+                    v.problems.push(format!(
+                        "{id}: the registry does not agree with the registration in the log of run {rid}"
+                    ));
+                }
             }
+            _ => {}
         }
     }
     for i in mine.values().flatten() {
@@ -1319,6 +1445,30 @@ fn check_registrations(
             "{}: run {rid} registered it, but its log has no such entry",
             i.evidence_id
         ));
+    }
+    for (seq, ids) in &logged {
+        if !expected.contains_key(seq) {
+            v.problems.push(format!(
+                "run {rid}: its log registers {}, but entry #{seq} of the case log is not that registration",
+                ids.0.iter().cloned().collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    for (seq, ids) in &expected {
+        if logged.get(seq) == Some(ids) {
+            continue;
+        }
+        let text = format!(
+            "run {rid}: entry #{seq} of the case log registers evidence that the run's own log does not list"
+        );
+        // The case log is written first: an interrupted run can lack its own lines, but never list others.
+        let none = Default::default();
+        let own = logged.get(seq).unwrap_or(&none);
+        if ended || !own.0.is_subset(&ids.0) || !own.1.is_subset(&ids.1) {
+            v.problems.push(text);
+        } else {
+            v.warnings.push(format!("{text} (it was interrupted)"));
+        }
     }
 }
 
@@ -1484,7 +1634,7 @@ pub fn preflight(
     case_id: Option<&str>,
     evidence_ids: &[String],
 ) -> Result<(), CaseError> {
-    if !dir.join(CASE_FILE).exists() {
+    if !case_file_exists(&dir.join(CASE_FILE))? {
         if case_id.map(str::trim).filter(|s| !s.is_empty()).is_none() {
             return Err(CaseError::new(
                 CaseErrorKind::Usage,

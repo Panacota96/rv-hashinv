@@ -833,6 +833,8 @@ fn verify_log(log: PathBuf, tsa_ca: Option<PathBuf>) -> u8 {
             return EXIT_ERROR;
         }
     };
+    // What the log says is shown, never obeyed: no control character reaches the terminal.
+    let plain = rv_hashinv_core::casepath::printable;
     if v.problems.is_empty() {
         println!(
             "OK  {} entries, chain intact: {}",
@@ -840,26 +842,26 @@ fn verify_log(log: PathBuf, tsa_ca: Option<PathBuf>) -> u8 {
             path.display()
         );
         for t in &v.timestamps {
-            println!("    {}", t);
+            println!("    {}", plain(t));
         }
-        println!("    {}", v.truncation);
+        println!("    {}", plain(&v.truncation));
         if let Some(n) = v.review_entries {
             println!("    review.jsonl: {} entries, chain intact", n);
         }
     } else {
         println!("BROKEN  {}", path.display());
         for p in &v.problems {
-            println!("  - {}", p);
+            println!("  - {}", plain(p));
         }
     }
     if let Some(o) = &v.outputs {
         println!("    {}", o.summary());
         for s in o.skipped_lines() {
-            println!("    {}", s);
+            println!("    {}", plain(&s));
         }
     }
     for w in &v.warnings {
-        println!("  warning: {}", w);
+        println!("  warning: {}", plain(w));
     }
     if v.problems.is_empty() {
         EXIT_OK
@@ -874,7 +876,8 @@ fn verify_case(
     allow_network_paths: bool,
     tsa_ca: Option<PathBuf>,
 ) -> u8 {
-    if !dir.join(case::CASE_FILE).is_file() {
+    // Not followed when it is a link: it can lead to another computer.
+    if std::fs::symlink_metadata(dir.join(case::CASE_FILE)).is_err() {
         eprintln!(
             "error: {} is not a case folder (no {})",
             dir.display(),
@@ -914,6 +917,12 @@ fn verify_case(
         }
         if !v.head.is_empty() {
             println!("    final case-log entry: #{} {}", v.entries, v.head);
+        }
+        if v.review_entries > 0 {
+            println!(
+                "    review logs: {} entries, chains intact",
+                v.review_entries
+            );
         }
         println!("    note: {}", case::CASE_LOG_LIMIT);
         for w in &v.warnings {
