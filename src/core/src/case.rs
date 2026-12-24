@@ -262,10 +262,9 @@ fn sha256_file(p: &Path) -> Option<String> {
         .map(|b| hash_bytes(&b, HashAlgo::Sha256))
 }
 
-/// The digest of the registry that an entry of the case log records. Only the entries that write the registry count.
+/// The digest of the registry that an entry of the case log records. Only a registration writes the registry.
 fn recorded_digest(entry: &Value) -> Option<&str> {
-    ["case_created", "evidence_registered"]
-        .contains(&entry["action"].as_str()?)
+    (entry["action"] == "evidence_registered")
         .then(|| entry["details"]["registry_sha256"].as_str())?
 }
 
@@ -427,6 +426,12 @@ pub fn verify_log_and_registry(dir: &Path) -> Result<LogState, Vec<String>> {
             }
         }
         _ => problems.push(format!("{}: the first entry is not case_created", CASE_LOG)),
+    }
+    for e in all.iter().skip(1).filter(|e| e["action"] == "case_created") {
+        problems.push(format!(
+            "{}: entry #{} creates the case a second time",
+            CASE_LOG, e["seq"]
+        ));
     }
     let recorded = all
         .iter()

@@ -1813,12 +1813,16 @@ mod tests {
                     }
                 }
             };
-            append_registration(&case, &second.run_id, json!([]), change);
-            rewrite_case_log(&case, |e| {
-                e.last_mut().unwrap()["action"] = json!("note");
-            });
-            assert!(case::verify_log_and_registry(&case).is_err(), "{field}");
-            restore();
+            for action in ["note", "case_created"] {
+                append_registration(&case, &second.run_id, json!([]), change);
+                rewrite_case_log(&case, |e| {
+                    e.last_mut().unwrap()["action"] = json!(action);
+                });
+                let p = case::verify_log_and_registry(&case).unwrap_err().join("; ");
+                assert!(p.contains("edited registry"), "{field}: {p}");
+                assert_eq!(p.contains("a second time"), action == "case_created", "{p}");
+                restore();
+            }
             append_registration(&case, &second.run_id, json!([]), change);
             has(match field {
                 "size" => "the registry differs from what run",
