@@ -160,7 +160,8 @@ flowchart LR
 ```
 
 Without the collection's `logs/` folder (a package copied on its own) the files are still registered, each with
-`COLLECTION_LOG_UNVERIFIED` (medium): copy the whole collection output folder to keep the link.
+`COLLECTION_LOG_UNVERIFIED` (medium): copy the whole collection output folder to keep the link. A package whose
+manifest has a format that this version does not know is named too (`COLLECTION_FORMAT_UNKNOWN`, medium).
 
 ## Safety rules
 

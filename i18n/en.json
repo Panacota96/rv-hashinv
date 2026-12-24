@@ -147,6 +147,11 @@
       "shows": "This file is part of the RV Triage package of collection %{run_id}, which recorded its %{algorithm} as %{collected} on the machine where it was collected; the file registered now has %{registered}.",
       "does_not_prove": "It does not show when or by whom the file was changed, nor that the collection itself was wrong."
     },
+    "COLLECTION_FORMAT_UNKNOWN": {
+      "title": "RV Triage package of an unknown format",
+      "shows": "This file comes from an RV Triage package that this version of RV HashInv cannot read: %{reason}. Nothing was compared with the collection; the file is registered with its digests as found now.",
+      "does_not_prove": "It does not show that the package or the file was altered. Update RV HashInv, or check that the manifest was copied whole, and register the package again."
+    },
     "COLLECTION_LOG_UNVERIFIED": {
       "title": "Collection log not verified",
       "shows": "This file comes from an RV Triage package, but its collection's audit log could not be verified (%{state}): %{reason}. The file is registered with its digests as found now.",

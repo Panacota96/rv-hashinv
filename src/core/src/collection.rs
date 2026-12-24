@@ -5,7 +5,8 @@
 //! `<OUT>/reports/<RUN-ID>/package`. The intake verifies that log with the same code as `verify-log` (chain,
 //! timestamp, re-hash of every packaged file it records), records the collection's run id and final audit head
 //! in its own audit log (`collection_linked`), and compares every file it registers with the digest the
-//! collection recorded for it on the machine where it was collected.
+//! collection recorded for it on the machine where it was collected. A manifest of another version is named as unknown
+//! (`COLLECTION_FORMAT_UNKNOWN`), and nothing of it is compared.
 //!
 //! ```text
 //! package/manifest.json ──► ../../../logs/<RUN-ID>/audit.jsonl ──► verify_log ──► collection_linked
@@ -19,8 +20,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST_FORMAT: &str = "rakvor.triage-manifest/1";
+/// Any version of it: another one is a package too, and said to be unknown.
+const MANIFEST_FAMILY: &str = "rakvor.triage-manifest/";
 pub const COLLECTION_DIGEST_MISMATCH: &str = "COLLECTION_DIGEST_MISMATCH";
 pub const COLLECTION_LOG_UNVERIFIED: &str = "COLLECTION_LOG_UNVERIFIED";
+pub const COLLECTION_FORMAT_UNKNOWN: &str = "COLLECTION_FORMAT_UNKNOWN";
 
 /// What the collection's audit log says, and whether it can be trusted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +38,8 @@ pub enum LogState {
     Broken(Vec<String>),
     /// No collection log next to the package (copied without its `logs/` folder).
     Missing(String),
+    /// The package's manifest has a format this version does not know, or cannot be read: nothing was compared.
+    UnknownFormat(String),
 }
 
 impl LogState {
@@ -43,6 +49,7 @@ impl LogState {
             LogState::Problems(_) => "problems",
             LogState::Broken(_) => "chain_broken",
             LogState::Missing(_) => "missing",
+            LogState::UnknownFormat(_) => "unknown_format",
         }
     }
     /// True when the digests the log records can be used (its chain is intact).
@@ -55,7 +62,7 @@ impl LogState {
             LogState::Problems(p) | LogState::Broken(p) => {
                 p.iter().take(3).cloned().collect::<Vec<_>>().join("; ")
             }
-            LogState::Missing(m) => m.clone(),
+            LogState::Missing(m) | LogState::UnknownFormat(m) => m.clone(),
         }
     }
 }
@@ -81,16 +88,33 @@ pub struct PackageLink {
     pub recorded: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-/// Input folders that are RV Triage packages (a `manifest.json` of [`MANIFEST_FORMAT`] directly inside).
+/// Why the package of this manifest cannot be compared by this version; None when it can.
+fn unknown_format(manifest: &[u8]) -> Option<String> {
+    match serde_json::from_slice::<Value>(manifest) {
+        Ok(m) if m["format"] == MANIFEST_FORMAT => None,
+        Ok(m) => Some(format!(
+            "manifest format {} (this version reads {MANIFEST_FORMAT})",
+            m["format"]
+        )),
+        Err(e) => Some(format!("manifest.json cannot be read: {e}")),
+    }
+}
+
+/// Input folders that are RV Triage packages: a `manifest.json` of [`MANIFEST_FAMILY`] directly inside, or one that
+/// cannot be read in a folder that has a collection log at the place where RV Triage writes it.
 pub fn detect(inputs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = inputs
         .iter()
         .filter(|p| p.is_dir())
         .filter(|p| {
-            std::fs::read(p.join("manifest.json"))
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .is_some_and(|m| m["format"] == MANIFEST_FORMAT)
+            let manifest = p.join("manifest.json");
+            match std::fs::read(&manifest).map(|b| serde_json::from_slice::<Value>(&b)) {
+                Ok(Ok(m)) => m["format"]
+                    .as_str()
+                    .is_some_and(|f| f.starts_with(MANIFEST_FAMILY)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                _ => collection_log(&crate::case::normalize(p)).is_some_and(|l| l.is_file()),
+            }
         })
         .map(|p| crate::case::normalize(p))
         .collect();
@@ -153,6 +177,10 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
     l.tool = text(&l.manifest["tool"]);
     l.version = text(&l.manifest["version"]);
     l.run_id = text(&l.manifest["run_id"]);
+    if let Some(why) = unknown_format(&manifest_bytes) {
+        l.state = LogState::UnknownFormat(why);
+        return (l, missing);
+    }
     if !log.is_file() {
         l.state = LogState::Missing(format!(
             "no collection audit log at {} (the package was copied without the collection's logs folder)",
@@ -267,7 +295,7 @@ pub fn details(l: &PackageLink, t: Tally) -> Value {
         "verification": l.state.key(),
         "problems": match &l.state {
             LogState::Problems(p) | LogState::Broken(p) => p.clone(),
-            LogState::Missing(m) => vec![m.clone()],
+            LogState::Missing(m) | LogState::UnknownFormat(m) => vec![m.clone()],
             LogState::Intact => vec![],
         },
         "items": {"matched": t.matched, "mismatched": t.mismatched, "not_in_collection": t.not_in_collection,
@@ -291,6 +319,15 @@ pub fn check_item(
     path: &Path,
     hashes: &[(HashAlgo, String)],
 ) -> (ItemCheck, Option<Finding>) {
+    if let LogState::UnknownFormat(why) = &l.state {
+        return (
+            ItemCheck::Unverified,
+            Some(
+                Finding::new(COLLECTION_FORMAT_UNKNOWN, Severity::Medium)
+                    .with("reason", why.clone()),
+            ),
+        );
+    }
     if !l.state.digests_usable() {
         return (
             ItemCheck::Unverified,
@@ -605,6 +642,34 @@ mod tests {
             3
         );
         assert_eq!(s.high, 0);
+    }
+
+    /// A package of a later RV Triage, or with a damaged manifest, is said to be one: not passed over in silence.
+    #[test]
+    fn a_package_of_an_unknown_format_is_named() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        for (n, manifest, reason) in [
+            (
+                1,
+                r#"{"format":"rakvor.triage-manifest/2"}"#,
+                "triage-manifest/2",
+            ),
+            (2, r#"{"format":"rakvor.tri"#, "cannot be read"),
+        ] {
+            std::fs::write(pkg.join("manifest.json"), manifest).unwrap();
+            let (s, e) = intake(&pkg, &t.path().join(format!("out{n}")));
+            let l = linked(&e);
+            assert_eq!(l.len(), 1, "{manifest}");
+            assert_eq!(l[0]["verification"], "unknown_format");
+            assert!(l[0]["problems"][0].as_str().unwrap().contains(reason));
+            assert_eq!(l[0]["items"]["unverified"], 3);
+            let named = codes(&s)
+                .iter()
+                .filter(|c| *c == COLLECTION_FORMAT_UNKNOWN)
+                .count();
+            assert_eq!((named, s.high), (3, 0), "{manifest}");
+        }
     }
 
     #[test]

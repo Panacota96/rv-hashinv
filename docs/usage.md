@@ -222,6 +222,7 @@ conclude" is the overreach to avoid in a report. The exact wording printed in re
 | `UNREADABLE` (high) | The OS error (permissions, locks, path length); re-acquire and re-run; unreadable items are **not** registered | That the file is damaged or was hidden |
 | `REGISTRY_PATH_CONTENT_CHANGED` (medium) | Both evidence ids in `registry.csv`; which run registered each; how the source changed between intakes | Which version is the original, or why it changed |
 | `COLLECTION_DIGEST_MISMATCH` (high, RV Triage package) | The algorithm, the digest the collection recorded and the digest now, and the collection's run id (all in the finding); re-hash the file in the package by hand; how the package travelled from the collected machine | When, by whom or why it changed, or that the collection was wrong |
+| `COLLECTION_FORMAT_UNKNOWN` (medium, RV Triage package) | The format in the finding; update RV HashInv, or copy the whole package again, and scan it again | That the package or any file was altered |
 | `COLLECTION_LOG_UNVERIFIED` (medium, RV Triage package) | The state and reason in the finding (`missing`: no readable collection log, e.g. the package was copied without its `logs/`; `chain_broken`: the collection log was edited); copy the whole collection output folder, with its `logs/`, and scan its `reports/<RUN-ID>/package` folder again | That any file was altered |
 <!-- /forge:domain -->
 

@@ -231,6 +231,7 @@ concluir" es la extralimitación que hay que evitar en un informe. El texto exac
 | `UNREADABLE` (alta) | El error del SO (permisos, bloqueos, longitud de la ruta); vuelva a adquirir y a ejecutar; los elementos ilegibles **no** se registran | Que el archivo esté dañado o haya sido ocultado |
 | `REGISTRY_PATH_CONTENT_CHANGED` (media) | Ambos ID de evidencia en `registry.csv`; qué ejecución registró cada uno; cómo cambió el origen entre recepciones | Cuál versión es la original, o por qué cambió |
 | `COLLECTION_DIGEST_MISMATCH` (alta, paquete de RV Triage) | El algoritmo, el digest que registró la recolección y el digest actual, y el ID de ejecución de la recolección (todo en el hallazgo); vuelva a calcular a mano el hash del archivo del paquete; cómo viajó el paquete desde el equipo recolectado | Cuándo, quién o por qué cambió, ni que la recolección estuviera mal |
+| `COLLECTION_FORMAT_UNKNOWN` (media, paquete de RV Triage) | El formato en el hallazgo; actualice RV HashInv, o copie de nuevo el paquete completo, y vuelva a analizarlo | Que el paquete o algún archivo haya sido alterado |
 | `COLLECTION_LOG_UNVERIFIED` (media, paquete de RV Triage) | El estado y el motivo en el hallazgo (`missing`: ningún log de la recolección legible, p. ej. el paquete se copió sin su `logs/`; `chain_broken`: el log de la recolección fue editado); copie la carpeta de salida completa de la recolección, con su `logs/`, y vuelva a analizar su carpeta `reports/<RUN-ID>/package` | Que algún archivo haya sido alterado |
 <!-- /forge:domain -->
 
