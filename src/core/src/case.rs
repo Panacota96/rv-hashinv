@@ -262,6 +262,13 @@ fn sha256_file(p: &Path) -> Option<String> {
         .map(|b| hash_bytes(&b, HashAlgo::Sha256))
 }
 
+/// The digest of the registry that an entry of the case log records. Only the entries that write the registry count.
+fn recorded_digest(entry: &Value) -> Option<&str> {
+    ["case_created", "evidence_registered"]
+        .contains(&entry["action"].as_str()?)
+        .then(|| entry["details"]["registry_sha256"].as_str())?
+}
+
 /// SHA-256 of evidence/registry.json (None when the case has no registry yet).
 pub fn registry_digest(dir: &Path) -> Option<String> {
     sha256_file(&dir.join(REGISTRY_JSON))
@@ -424,7 +431,7 @@ pub fn verify_log_and_registry(dir: &Path) -> Result<LogState, Vec<String>> {
     let recorded = all
         .iter()
         .rev()
-        .find_map(|e| e["details"]["registry_sha256"].as_str().map(String::from));
+        .find_map(|e| recorded_digest(e).map(String::from));
     let reg_path = dir.join(REGISTRY_JSON);
     match (&recorded, reg_path.is_file()) {
         (Some(d), true) => {
@@ -816,7 +823,7 @@ impl Case {
         &mut self,
         w: &Writer,
         regs: &[Registration],
-    ) -> Result<(Vec<Assigned>, u64), CaseError> {
+    ) -> Result<(Vec<Assigned>, u64, String), CaseError> {
         let _guard = lock(&self.dir, w, self.lock_wait)?;
         self.reverify()?;
         let mut items = load_registry(&self.dir)?;
@@ -913,7 +920,7 @@ impl Case {
                    "added": added, "registry_items": items.len(), "registry_sha256": digest}),
         )?;
         self.items = items;
-        Ok((out, seq))
+        Ok((out, seq, digest))
     }
 }
 
@@ -1249,6 +1256,9 @@ fn check_registry_csv(dir: &Path, items: &[RegistryItem], v: &mut CaseVerificati
     v.warnings.push(format!("{REGISTRY_CSV} {what}"));
 }
 
+/// Between the date of an item and the case-log entry that adds it: writing the registry takes seconds at most.
+const MAX_REGISTRATION_SECONDS: u64 = 300;
+
 /// The registry holds exactly the items that the case log says were added, each registration by an announced run.
 fn check_added<T>(
     items: &[RegistryItem],
@@ -1256,7 +1266,7 @@ fn check_added<T>(
     started: &BTreeMap<String, T>,
     v: &mut CaseVerification,
 ) {
-    let mut added: std::collections::BTreeSet<&str> = Default::default();
+    let mut added: BTreeMap<&str, &Value> = Default::default();
     for e in case_log
         .iter()
         .filter(|e| e["action"] == "evidence_registered")
@@ -1269,7 +1279,7 @@ fn check_added<T>(
             ));
         }
         for id in ids_of(&e["details"]["added"]) {
-            if !added.insert(id) {
+            if added.insert(id, &e["ts_utc"]).is_some() {
                 v.problems
                     .push(format!("{id}: the case log says twice that it was added"));
             }
@@ -1281,15 +1291,31 @@ fn check_added<T>(
         v.problems
             .push("the registry holds an evidence id twice".into());
     }
-    for id in added.difference(&held) {
+    for id in added.keys().filter(|id| !held.contains(*id)) {
         v.problems.push(format!(
             "{id}: the case log says that it was registered, but it is not in the registry"
         ));
     }
-    for id in held.difference(&added) {
-        v.problems.push(format!(
-            "{id}: in the registry, but the case log does not say that it was added"
-        ));
+    let seconds = |t: &str| crate::time::rfc3339_unix(t).ok();
+    for i in items {
+        let id = &i.evidence_id;
+        let Some(at) = added.get(id.as_str()) else {
+            v.problems.push(format!(
+                "{id}: in the registry, but the case log does not say that it was added"
+            ));
+            continue;
+        };
+        // Both are written within the same step. A warning: the computer's clock can be set in between.
+        let at = at.as_str().unwrap_or_default();
+        let near = seconds(&i.registered_utc)
+            .zip(seconds(at))
+            .is_some_and(|(a, b)| a.abs_diff(b) <= MAX_REGISTRATION_SECONDS);
+        if !near {
+            v.warnings.push(format!(
+                "{id}: the registry says it was registered at {}, the case log at {at}: do not rely on that date",
+                i.registered_utc
+            ));
+        }
     }
 }
 
@@ -1301,7 +1327,8 @@ fn ids_of(list: &Value) -> impl Iterator<Item = &str> {
 }
 
 /// Compares the registry, the case log and the log of a run that registers, in both directions:
-/// - each item that names this run holds the path and hashes of the `item_hashed` entry it names;
+/// - each item that names this run holds the path, size and hashes of the `item_hashed` entry it names, and the tool
+///   and version of the run;
 /// - each `evidence_registered` entry of the run's log is about an item of the registry: a new one names this run and
 ///   the entry where it was hashed, a known one has the same path and content;
 /// - each registration of this run in the case log lists the same items as the run's log.
@@ -1340,12 +1367,7 @@ fn check_registrations(
     // Digest -> its last entry in the case log: the one a run read back can be that of a later registration.
     let digests: BTreeMap<&str, u64> = case_log
         .iter()
-        .filter_map(|e| {
-            Some((
-                e["details"]["registry_sha256"].as_str()?,
-                e["seq"].as_u64()?,
-            ))
-        })
+        .filter_map(|e| Some((recorded_digest(e)?, e["seq"].as_u64()?)))
         .collect();
     let file = match std::fs::File::open(audit_path) {
         Ok(f) => f,
@@ -1385,11 +1407,23 @@ fn check_registrations(
         let path = e["item"].as_str().unwrap_or_default();
         match e["action"].as_str().unwrap_or_default() {
             "run_finished" => ended = true,
+            "run_started" => {
+                for i in mine.values().flatten() {
+                    let by = &i.registered_by;
+                    if d["tool"] != by.tool.as_str() || d["version"] != by.version.as_str() {
+                        v.problems.push(format!(
+                            "{}: the registry names another tool or version than the log of run {rid}",
+                            i.evidence_id
+                        ));
+                    }
+                }
+            }
             "item_hashed" => {
                 let hashes: BTreeMap<String, String> =
                     serde_json::from_value(d["hashes"].clone()).unwrap_or_default();
                 for i in mine.remove(&seq).unwrap_or_default() {
-                    if hashes != i.hashes || !same_file(path, i) {
+                    let size = d["bytes_read"].as_u64() == Some(i.size);
+                    if hashes != i.hashes || !size || !same_file(path, i) {
                         v.problems.push(format!(
                             "{}: the registry differs from what run {rid} recorded when it registered it",
                             i.evidence_id
@@ -1405,7 +1439,11 @@ fn check_registrations(
                 let new = d["new"].as_bool().unwrap_or(false);
                 let entry = d["case_log_seq"].as_u64().unwrap_or(0);
                 let digest = d["registry_sha256"].as_str().unwrap_or_default();
-                if digests.get(digest).is_none_or(|last| *last < entry) {
+                if digest.is_empty() {
+                    v.warnings.push(format!(
+                        "run {rid}: its log registers {id} without the digest of the registry"
+                    ));
+                } else if digests.get(digest).is_none_or(|last| *last < entry) {
                     v.problems.push(format!(
                         "run {rid}: its log registers {id}, but entry #{entry} of the case log does not agree"
                     ));
@@ -1747,13 +1785,13 @@ mod tests {
         );
         let (mut c, created) = Case::open_or_create(&dir, Some("C-1"), "fr", &w("R1")).unwrap();
         assert!(created);
-        let (ids, _) = c
+        let (ids, _, _) = c
             .register(&w("R1"), &[reg("/a", "aa"), reg("/b", "bb")])
             .unwrap();
         assert_eq!(ids[0].evidence_id, "E0001");
         assert_eq!(ids[1].evidence_id, "E0002");
         // Same path + same content → same id; same path, other content → new id.
-        let (ids, _) = c
+        let (ids, _, _) = c
             .register(&w("R2"), &[reg("/a", "aa"), reg("/b", "cc")])
             .unwrap();
         assert_eq!(

@@ -989,7 +989,7 @@ fn register_items(
             audit_seq: hashed_seq.get(&results[i].index).copied().unwrap_or(0),
         })
         .collect();
-    let (ids, case_seq) = match l.case.register(&l.writer, &regs) {
+    let (ids, case_seq, digest) = match l.case.register(&l.writer, &regs) {
         Ok(x) => x,
         Err(e) => {
             log.record(
@@ -1003,7 +1003,6 @@ fn register_items(
             return Err(e.message);
         }
     };
-    let digest = case::registry_digest(&l.case.dir);
     for (&i, a) in idx.iter().zip(ids) {
         let (id, added, utc) = (a.evidence_id, a.added, a.registered_utc);
         let r = &mut results[i];
@@ -1797,6 +1796,42 @@ mod tests {
         });
         has("does not say that it was added");
         restore();
+
+        // Another date, size or tool, with an entry of its own that records the new digest.
+        for (field, value) in [
+            ("registered_utc", json!("2020-01-01T00:00:00Z")),
+            ("size", json!(1)),
+            ("tool", json!("rv-other")),
+            ("version", json!("9.9.9")),
+        ] {
+            let change = |r: &mut Value| {
+                for i in r["items"].as_array_mut().unwrap() {
+                    if ["tool", "version"].contains(&field) {
+                        i["registered_by"][field] = value.clone();
+                    } else {
+                        i[field] = value.clone();
+                    }
+                }
+            };
+            append_registration(&case, &second.run_id, json!([]), change);
+            rewrite_case_log(&case, |e| {
+                e.last_mut().unwrap()["action"] = json!("note");
+            });
+            assert!(case::verify_log_and_registry(&case).is_err(), "{field}");
+            restore();
+            append_registration(&case, &second.run_id, json!([]), change);
+            has(match field {
+                "size" => "the registry differs from what run",
+                "registered_utc" => "the run's own log does not list",
+                _ => "names another tool or version",
+            });
+            if field == "registered_utc" {
+                let v = case::verify_case(&case);
+                let warned = |w: &String| w.contains("do not rely on that date");
+                assert!(v.warnings.iter().any(warned), "{:?}", v.warnings);
+            }
+            restore();
+        }
 
         // The log of the registering run removed, and the run said to have failed.
         let audit = first.log_dir.join("audit.jsonl");
