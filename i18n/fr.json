@@ -415,7 +415,7 @@
           "meaning": "Indique où écrire les journaux et les rapports. Si un dossier d'affaire est renseigné, l'application remplit et verrouille ce champ.",
           "input": "Sans affaire, saisissez ou sélectionnez un dossier accessible en écriture. La valeur initiale est rakvor-out.",
           "required": "yes",
-          "validation": "Sans dossier d'affaire, un chemin vide désactive Lancer l'analyse. Un dossier situé dans les preuves est refusé avant toute écriture. L'exécution échoue si le dossier n'est pas accessible en écriture."
+          "validation": "Sans dossier d'affaire, un chemin vide désactive Lancer l'analyse. Un dossier situé dans un dossier de preuves est refusé avant toute écriture. L'exécution échoue si le dossier n'est pas accessible en écriture."
         },
         "browse_out": {
           "meaning": "Ouvre le sélecteur du dossier de sortie pour une exécution hors affaire.",

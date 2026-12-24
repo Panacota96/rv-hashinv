@@ -54,16 +54,18 @@ fn real_path(p: &Path) -> PathBuf {
     normalize(&p)
 }
 
-/// The folders a run writes to: a case folder gets the run and the evidence registry.
+/// The folders a run writes to: a case folder gets its own files, the run and the evidence registry (either
+/// subfolder may be a link to somewhere else).
 pub fn output_folders(case_dir: Option<&Path>, out_dir: &Path) -> Vec<PathBuf> {
     match case_dir {
-        Some(dir) => vec![dir.join("runs"), dir.join("evidence")],
+        Some(dir) => vec![dir.to_path_buf(), dir.join("runs"), dir.join("evidence")],
         None => vec![out_dir.to_path_buf()],
     }
 }
 
 /// The first of `inputs` that is a folder and holds `out` (or is `out`), whether or not `out` exists yet.
-/// Windows compares names without case, as its file system does.
+/// Windows compares names without case, as its file system does. Existing folders are also compared by identity,
+/// so a network share or drive reached by another name is recognised.
 pub fn folder_containing(inputs: &[PathBuf], out: &Path) -> Option<PathBuf> {
     let key = |p: &Path| {
         let p = real_path(p);
@@ -73,10 +75,15 @@ pub fn folder_containing(inputs: &[PathBuf], out: &Path) -> Option<PathBuf> {
             p
         }
     };
+    let real = real_path(out);
     let out = key(out);
+    let same_folder = |i: &Path| {
+        real.ancestors()
+            .any(|a| same_file::is_same_file(a, i).unwrap_or(false))
+    };
     inputs
         .iter()
-        .find(|i| i.is_dir() && out.starts_with(key(i)))
+        .find(|i| i.is_dir() && (out.starts_with(key(i)) || same_folder(i)))
         .cloned()
 }
 
@@ -220,6 +227,19 @@ mod tests {
         );
         #[cfg(windows)]
         assert_eq!(inside(d.path().join("EVIDENCE/out")), Some(ev.clone()));
+        // The same disk through its administrative share, where this account may open it.
+        #[cfg(windows)]
+        {
+            let text = ev.display().to_string();
+            let share = PathBuf::from(format!(r"\\localhost\{}$\{}", &text[..1], &text[3..]));
+            if text[1..].starts_with(r":\") && share.is_dir() {
+                assert_eq!(inside(share.join("new/out")), Some(ev.clone()));
+                assert_eq!(
+                    folder_containing(std::slice::from_ref(&share), &ev.join("out")),
+                    Some(share)
+                );
+            }
+        }
         #[cfg(unix)]
         {
             std::fs::create_dir(ev.join("sub")).unwrap();

@@ -415,7 +415,7 @@
           "meaning": "Sets where the run writes its logs and reports. With a case folder, the app fills and locks this field.",
           "input": "Without a case, enter or browse to a writable folder. The initial value is rakvor-out.",
           "required": "yes",
-          "validation": "Without a case, an empty path disables Start review. A folder inside the evidence is refused before anything is written. An unwritable path fails during the run."
+          "validation": "Without a case, an empty path disables Start review. A folder inside an evidence folder is refused before anything is written. An unwritable path fails during the run."
         },
         "browse_out": {
           "meaning": "Opens the picker for the output folder of a standalone run.",

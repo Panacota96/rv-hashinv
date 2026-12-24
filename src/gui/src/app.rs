@@ -141,6 +141,7 @@ impl HashInvApp {
             Err(e) => {
                 self.notice = Some(e);
                 self.reveal = true;
+                self.state.start_refused();
                 return;
             }
         };
@@ -744,13 +745,13 @@ impl HashInvApp {
                         self.state.tr("findings"),
                         self.state.severity_text(&o)
                     ));
-                    for (severity, line) in self.state.notable_lines() {
+                    for (severity, line, path) in self.state.notable_lines() {
                         let color = if severity == Severity::High {
                             RED
                         } else {
                             AMBER
                         };
-                        ui.colored_label(color, line);
+                        ui.colored_label(color, line).on_hover_text(path);
                     }
                     if let Some(hidden) = self.state.hidden_text() {
                         ui.colored_label(AMBER, hidden);

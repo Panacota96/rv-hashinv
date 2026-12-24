@@ -357,8 +357,14 @@ impl GuiState {
         .join(" \u{00B7} ")
     }
 
+    /// A refused start: the result on screen, if any, is not the answer to it.
+    pub fn start_refused(&mut self) {
+        self.run_settings.clear();
+    }
+
     /// (severity, "Medium  acta.txt \u{2014} title: what it shows") for each finding listed on screen.
-    pub fn notable_lines(&self) -> Vec<(Severity, String)> {
+    /// followed by the full path, which tells files of the same name apart.
+    pub fn notable_lines(&self) -> Vec<(Severity, String, String)> {
         let c = i18n::catalog(&self.ui_lang);
         self.notable
             .iter()
@@ -375,6 +381,7 @@ impl GuiState {
                         "{severity}  {} \u{2014} {title}: {shows}",
                         file_name(&n.path)
                     ),
+                    n.path.clone(),
                 )
             })
             .collect()
@@ -947,6 +954,13 @@ mod tests {
         );
         s.set_lang("fr");
         assert!(s.result_is_outdated());
+        s.set_lang("en");
+        assert!(!s.result_is_outdated());
+        s.start_refused();
+        assert!(
+            s.result_is_outdated(),
+            "an older result does not answer a refused start"
+        );
     }
 
     #[test]

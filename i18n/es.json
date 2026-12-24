@@ -415,7 +415,7 @@
           "meaning": "Determina dónde se guardan los registros y los informes. La aplicación completa y bloquea este campo cuando se indica una carpeta de caso.",
           "input": "Si trabaja sin un caso, escriba o elija una carpeta en la que pueda escribir. El valor inicial es rakvor-out.",
           "required": "yes",
-          "validation": "Sin una carpeta del caso, una ruta vacía desactiva Iniciar revisión. Una carpeta dentro de la evidencia se rechaza antes de escribir nada. La ejecución falla si no se puede escribir en esa carpeta."
+          "validation": "Sin una carpeta del caso, una ruta vacía desactiva Iniciar revisión. Una carpeta dentro de una carpeta de evidencia se rechaza antes de escribir nada. La ejecución falla si no se puede escribir en esa carpeta."
         },
         "browse_out": {
           "meaning": "Abre el selector de carpeta de salida para una ejecución independiente.",

@@ -100,7 +100,7 @@ Inventory files and folders by computing hashes, identifying file types from the
 | **sha3-256** | Computes the sha3-256 hash for each file. | Optional (default: Unticked) | Tick or clear within the one- or two-algorithm limit. | - |
 | **blake3** | Computes the blake3 hash for each file. | Optional (default: Unticked) | Tick or clear within the one- or two-algorithm limit. | - |
 | **Report language** | Selects the languages of the statistics, technical reviews and summaries. The custody form follows the jurisdiction. | Optional (default: The interface language) | Choose English, Español, Français or All three (EN + ES + FR). | - |
-| **Output folder** | Sets where the run writes its logs and reports. With a case folder, the app fills and locks this field. | Required | Without a case, enter or browse to a writable folder. The initial value is rakvor-out. | Without a case, an empty path disables Start review. A folder inside the evidence is refused before anything is written. An unwritable path fails during the run. |
+| **Output folder** | Sets where the run writes its logs and reports. With a case folder, the app fills and locks this field. | Required | Without a case, enter or browse to a writable folder. The initial value is rakvor-out. | Without a case, an empty path disables Start review. A folder inside an evidence folder is refused before anything is written. An unwritable path fails during the run. |
 | **Browse…** | Opens the picker for the output folder of a standalone run. | Button | On Windows, select a folder. The button is hidden when a case folder is set. | - |
 | **Examiner** | Names the examiner in the audit log and reports. | Optional (default: Operating-system user) | Enter a name. Clearing it restores the operating-system user for the run. | - |
 | **Case ID** | Adds the case reference to the reports. For a new case it is saved in case.json. | Optional (default: Empty (needed only to create a case)) | Enter an ID when creating a case. An existing case supplies its stored ID and rejects a different one. | A new case is refused without an ID. An existing case is refused if the supplied ID differs from the saved one. |
@@ -168,7 +168,7 @@ Scan options:
 | `--input-list` (`-L`) | A text file with one path per line. |
 | `--recursive` (`-r`) | Also read subfolders. |
 | `--hash` (`-H`) | One or two of md5, sha1, sha256, sha512, sha3-256, blake3 (default sha256). |
-| `--out` (`-o`) | Output folder (default `rakvor-out`). A folder inside the evidence is refused before anything is written. |
+| `--out` (`-o`) | Output folder (default `rakvor-out`). A folder inside an evidence folder is refused before anything is written. |
 | `--lang` (`-l`) | Report language: en, es, fr or all. |
 | `--actor` (`-a`) | Examiner name in the audit log and the reports. |
 | `--case` (`-c`) | Case identifier printed on the reports. |

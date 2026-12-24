@@ -1050,6 +1050,23 @@ mod tests {
         let mut plain = case.clone();
         plain.case_dir = None;
         plain.out_dir = ev.join("out");
+        // A case inside the evidence whose run folder is a link to somewhere else.
+        #[cfg(unix)]
+        {
+            let elsewhere = d.path().join("elsewhere");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            let sources = d.path().join("sources");
+            std::fs::create_dir_all(sources.join("case")).unwrap();
+            for folder in ["runs", "evidence"] {
+                std::os::unix::fs::symlink(&elsewhere, sources.join("case").join(folder)).unwrap();
+            }
+            let c = case_cfg(
+                &sources.join("case"),
+                CaseRole::Intake,
+                vec![sources.clone()],
+            );
+            assert!(refuse_output_inside_input(&c).is_err());
+        }
         // The case itself is outside the evidence, but its registry would be written among the evidence files.
         let kept = d.path().join("kept");
         std::fs::create_dir_all(kept.join("evidence")).unwrap();

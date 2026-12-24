@@ -104,7 +104,7 @@ Hace un inventario de archivos y carpetas calculando huellas, identificando tipo
 | **sha3-256** | Calcula la huella sha3-256 de cada archivo. | Opcional (por defecto: Desmarcada) | Marque o desmarque la casilla respetando el límite de uno o dos algoritmos. | - |
 | **blake3** | Calcula la huella blake3 de cada archivo. | Opcional (por defecto: Desmarcada) | Marque o desmarque la casilla respetando el límite de uno o dos algoritmos. | - |
 | **Idioma de los informes** | Define los idiomas de las estadísticas, los análisis técnicos y los resúmenes. El formulario de cadena de custodia sigue la jurisdicción. | Opcional (por defecto: El idioma de la interfaz) | Elija English, Español, Français o Los tres (EN + ES + FR). | - |
-| **Carpeta de salida** | Determina dónde se guardan los registros y los informes. La aplicación completa y bloquea este campo cuando se indica una carpeta de caso. | Obligatorio | Si trabaja sin un caso, escriba o elija una carpeta en la que pueda escribir. El valor inicial es rakvor-out. | Sin una carpeta del caso, una ruta vacía desactiva Iniciar revisión. Una carpeta dentro de la evidencia se rechaza antes de escribir nada. La ejecución falla si no se puede escribir en esa carpeta. |
+| **Carpeta de salida** | Determina dónde se guardan los registros y los informes. La aplicación completa y bloquea este campo cuando se indica una carpeta de caso. | Obligatorio | Si trabaja sin un caso, escriba o elija una carpeta en la que pueda escribir. El valor inicial es rakvor-out. | Sin una carpeta del caso, una ruta vacía desactiva Iniciar revisión. Una carpeta dentro de una carpeta de evidencia se rechaza antes de escribir nada. La ejecución falla si no se puede escribir en esa carpeta. |
 | **Examinar…** | Abre el selector de carpeta de salida para una ejecución independiente. | Botón | En Windows, elija una carpeta. El botón se oculta cuando se indica una carpeta de caso. | - |
 | **Perito** | Identifica al examinador en el registro de auditoría y en los informes. | Opcional (por defecto: Usuario del sistema operativo) | Escriba un nombre. Si deja el campo vacío, se usa el usuario del sistema operativo. | - |
 | **ID del caso** | Añade la referencia del caso a los informes. En un caso nuevo se guarda en case.json. | Opcional (por defecto: Vacío (solo necesario para crear un caso)) | Introduzca un ID al crear un caso. Un caso existente aporta su ID guardado y rechaza uno distinto. | Se rechaza un caso nuevo sin identificador. Se rechaza un caso existente si el identificador introducido difiere del guardado. |
@@ -175,7 +175,7 @@ Opciones de `scan`:
 | `--input-list` (`-L`) | Un archivo de texto con una ruta por línea. |
 | `--recursive` (`-r`) | Leer también las subcarpetas. |
 | `--hash` (`-H`) | Uno o dos de md5, sha1, sha256, sha512, sha3-256, blake3 (por defecto sha256). |
-| `--out` (`-o`) | Carpeta de salida (por defecto `rakvor-out`). Una carpeta dentro de la evidencia se rechaza antes de escribir nada. |
+| `--out` (`-o`) | Carpeta de salida (por defecto `rakvor-out`). Una carpeta dentro de una carpeta de evidencia se rechaza antes de escribir nada. |
 | `--lang` (`-l`) | Idioma de los informes: en, es, fr o all. |
 | `--actor` (`-a`) | Nombre del perito en el log de auditoría y en los informes. |
 | `--case` (`-c`) | Identificador del caso impreso en los informes. |
