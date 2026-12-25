@@ -149,7 +149,7 @@
     },
     "COLLECTION_FORMAT_UNKNOWN": {
       "title": "Paquete RV Triage de formato desconocido",
-      "shows": "Este archivo proviene de un paquete RV Triage que esta versión de RV HashInv no puede leer: %{reason}. No se comparó nada con la recolección; el archivo se registra con sus hashes tal como se encuentra ahora.",
+      "shows": "Este archivo proviene de un paquete RV Triage que esta versión de RV HashInv no puede leer: %{reason}. El archivo se registra con sus hashes tal como se encuentra ahora. Solo se comparó con el registro de auditoría de la recolección, cuando ese registro está presente; no se usó lo que dice el manifiesto.",
       "does_not_prove": "No demuestra que el paquete o el archivo hayan sido alterados. Actualice RV HashInv, o compruebe que el manifiesto se copió completo, y registre de nuevo el paquete."
     },
     "COLLECTION_LOG_UNVERIFIED": {

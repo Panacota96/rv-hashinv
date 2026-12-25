@@ -149,7 +149,7 @@
     },
     "COLLECTION_FORMAT_UNKNOWN": {
       "title": "RV Triage package of an unknown format",
-      "shows": "This file comes from an RV Triage package that this version of RV HashInv cannot read: %{reason}. Nothing was compared with the collection; the file is registered with its digests as found now.",
+      "shows": "This file comes from an RV Triage package that this version of RV HashInv cannot read: %{reason}. The file is registered with its digests as found now. It was compared only with the collection's audit log, when that log is there; what the manifest says was not used.",
       "does_not_prove": "It does not show that the package or the file was altered. Update RV HashInv, or check that the manifest was copied whole, and register the package again."
     },
     "COLLECTION_LOG_UNVERIFIED": {
