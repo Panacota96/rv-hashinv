@@ -147,6 +147,11 @@
       "shows": "Ce fichier fait partie du paquet RV Triage de la collecte %{run_id}, qui a enregistré son %{algorithm} comme %{collected} sur la machine où il a été collecté ; le fichier enregistré maintenant a %{registered}.",
       "does_not_prove": "Cela ne dit ni quand ni par qui le fichier a été modifié, ni que la collecte elle-même était erronée."
     },
+    "COLLECTION_FORMAT_UNKNOWN": {
+      "title": "Paquet RV Triage de format inconnu",
+      "shows": "Ce fichier provient d'un paquet RV Triage que cette version de RV HashInv ne peut pas lire : %{reason}. Le fichier est enregistré avec ses empreintes telles qu'elles sont maintenant. Il n'a été comparé qu'avec le journal d'audit de la collecte, quand ce journal est présent ; ce que dit le manifeste n'a pas été utilisé.",
+      "does_not_prove": "Cela ne prouve pas que le paquet ou le fichier a été modifié. Mettez RV HashInv à jour, ou vérifiez que le manifeste a été copié en entier, puis enregistrez à nouveau le paquet."
+    },
     "COLLECTION_LOG_UNVERIFIED": {
       "title": "Journal de la collecte non vérifié",
       "shows": "Ce fichier provient d'un paquet RV Triage, mais le journal d'audit de sa collecte n'a pas pu être vérifié (%{state}) : %{reason}. Le fichier est enregistré avec ses empreintes telles qu'elles sont maintenant.",

@@ -5,7 +5,8 @@
 //! `<OUT>/reports/<RUN-ID>/package`. The intake verifies that log with the same code as `verify-log` (chain,
 //! timestamp, re-hash of every packaged file it records), records the collection's run id and final audit head
 //! in its own audit log (`collection_linked`), and compares every file it registers with the digest the
-//! collection recorded for it on the machine where it was collected.
+//! collection recorded for it on the machine where it was collected. A manifest of another version is named as unknown
+//! (`COLLECTION_FORMAT_UNKNOWN`); the log is verified and the digests are compared all the same.
 //!
 //! ```text
 //! package/manifest.json ──► ../../../logs/<RUN-ID>/audit.jsonl ──► verify_log ──► collection_linked
@@ -19,8 +20,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST_FORMAT: &str = "rakvor.triage-manifest/1";
+/// Any version of it: another one is a package too, and said to be unknown.
+const MANIFEST_FAMILY: &str = "rakvor.triage-manifest/";
 pub const COLLECTION_DIGEST_MISMATCH: &str = "COLLECTION_DIGEST_MISMATCH";
 pub const COLLECTION_LOG_UNVERIFIED: &str = "COLLECTION_LOG_UNVERIFIED";
+pub const COLLECTION_FORMAT_UNKNOWN: &str = "COLLECTION_FORMAT_UNKNOWN";
 
 /// What the collection's audit log says, and whether it can be trusted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +73,9 @@ pub struct PackageLink {
     pub manifest: Value,
     pub log: PathBuf,
     pub state: LogState,
+    /// Why this version cannot read the manifest (another format, or damaged), if it cannot. It hides nothing of
+    /// `state`: whoever edits the manifest must not turn off the other checks.
+    pub unknown_format: Option<String>,
     /// Final audit entry of the collection (seq, entry hash), when the log is readable.
     pub head: Option<(u64, String)>,
     pub timestamps: Vec<String>,
@@ -81,16 +88,41 @@ pub struct PackageLink {
     pub recorded: BTreeMap<String, BTreeMap<String, String>>,
 }
 
-/// Input folders that are RV Triage packages (a `manifest.json` of [`MANIFEST_FORMAT`] directly inside).
+/// Why this version cannot read this manifest; None when it can.
+fn unknown_format(manifest: &std::io::Result<Vec<u8>>) -> Option<String> {
+    let manifest = match manifest {
+        Ok(b) if b.is_empty() => return Some("manifest.json is empty".into()),
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Some("manifest.json is missing".into());
+        }
+        Err(e) => return Some(format!("manifest.json cannot be read: {e}")),
+    };
+    match serde_json::from_slice::<Value>(manifest) {
+        Ok(m) if m["format"] == MANIFEST_FORMAT => None,
+        Ok(m) => Some(format!(
+            "manifest format {} (this version reads {MANIFEST_FORMAT})",
+            m["format"].to_string().chars().take(80).collect::<String>()
+        )),
+        Err(e) => Some(format!("manifest.json cannot be read: {e}")),
+    }
+}
+
+/// Input folders that are RV Triage packages: a `manifest.json` of [`MANIFEST_FAMILY`] directly inside, or a folder
+/// that has a collection log at the place where RV Triage writes it, whatever its manifest says.
+/// The reports of any other Rakvor tool have a log at that place too: the folder is named `package`, or RV Triage
+/// wrote the log.
 pub fn detect(inputs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = inputs
         .iter()
         .filter(|p| p.is_dir())
         .filter(|p| {
-            std::fs::read(p.join("manifest.json"))
+            let format = std::fs::read(p.join("manifest.json"))
                 .ok()
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                .is_some_and(|m| m["format"] == MANIFEST_FORMAT)
+                .and_then(|m| m["format"].as_str().map(String::from));
+            format.is_some_and(|f| f.starts_with(MANIFEST_FAMILY))
+                || has_collection_log(&crate::case::normalize(p))
         })
         .map(|p| crate::case::normalize(p))
         .collect();
@@ -103,7 +135,8 @@ pub fn detect(inputs: &[PathBuf]) -> Vec<PathBuf> {
 pub fn collection_log(package: &Path) -> Option<PathBuf> {
     let run = package.parent()?;
     let reports = run.parent()?;
-    if reports.file_name()? != "reports" {
+    // Windows: the path may be typed in another case.
+    if !reports.file_name()?.eq_ignore_ascii_case("reports") {
         return None;
     }
     Some(
@@ -113,6 +146,74 @@ pub fn collection_log(package: &Path) -> Option<PathBuf> {
             .join(run.file_name()?)
             .join("audit.jsonl"),
     )
+}
+
+fn has_collection_log(folder: &Path) -> bool {
+    let Some(log) = collection_log(folder).filter(|l| l.is_file()) else {
+        return false;
+    };
+    let named = |name: &str| {
+        folder
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    if named("package") {
+        return true;
+    }
+    // The reports of the collection itself are beside its package.
+    if named("items") && folder.with_file_name("package").is_dir() {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(&log) else {
+        return true; // named, with the reason: the log cannot be checked
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    match serde_json::from_str::<Value>(text.lines().next().unwrap_or_default()) {
+        Ok(first) => first["details"]["tool"] == "rv-triage",
+        Err(_) => text.contains("rv-triage"), // damaged at the start
+    }
+}
+
+/// `rel` (with `/`) below `folder`.
+fn below(folder: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(folder.to_path_buf(), |p, part| p.join(part))
+}
+
+/// A file that the collection recorded, looked for in the folder as given instead of `package`: None when it is not
+/// there, else whether it is the recorded one. Every file is read: not all of them need be items of this run.
+fn check_moved(package: &Path, rel: &str, entry: Option<&Value>) -> Option<Result<(), String>> {
+    let path = match crate::casepath::without_links(package, rel) {
+        Ok(p) if p.is_file() => p,
+        Ok(_) => return None,
+        Err(e) => return Some(Err(e)),
+    };
+    let hashes = entry.and_then(|e| e["details"]["hashes"].as_object());
+    let recorded: Vec<(HashAlgo, String)> = hashes
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((HashAlgo::parse(k)?, v.as_str()?.to_ascii_lowercase())))
+        .collect();
+    if recorded.is_empty() {
+        return Some(Err("no digest recorded, not compared".into()));
+    }
+    // At most two algorithms per read.
+    for pair in recorded.chunks(2) {
+        let algos: Vec<HashAlgo> = pair.iter().map(|(a, _)| *a).collect();
+        let now = std::fs::File::open(&path)
+            .and_then(|f| crate::hash::hash_reader(f, &algos, |_| true))
+            .map(|o| o.map(|o| o.digests).unwrap_or_default());
+        match now {
+            Err(e) => return Some(Err(format!("cannot be read ({e})"))),
+            Ok(d) if d == pair => {}
+            Ok(_) => {
+                return Some(Err(
+                    "differs from the collection's log: edited or replaced".into()
+                ));
+            }
+        }
+    }
+    Some(Ok(()))
 }
 
 fn read_entries(path: &Path) -> Vec<Value> {
@@ -132,7 +233,9 @@ pub fn link(package: &Path) -> PackageLink {
 /// Keep the public PackageLink API stable. Capture typed issues in the same verification pass.
 pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
     let mut missing = Vec::new();
-    let manifest_bytes = std::fs::read(package.join("manifest.json")).unwrap_or_default();
+    let manifest_read = std::fs::read(package.join("manifest.json"));
+    let unknown_format = unknown_format(&manifest_read);
+    let manifest_bytes = manifest_read.unwrap_or_default();
     let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap_or(Value::Null);
     let manifest_sha256 = crate::hash::hash_bytes(&manifest_bytes, HashAlgo::Sha256);
     let log = collection_log(package).unwrap_or_else(|| package.join("..").join("audit.jsonl"));
@@ -142,6 +245,7 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
         manifest,
         log: log.clone(),
         state: LogState::Missing(String::new()),
+        unknown_format,
         head: None,
         timestamps: vec![],
         tool: None,
@@ -168,26 +272,50 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
         Ok(v) => {
             l.timestamps = v.timestamps.clone();
             let chain_broken = v.entries == 0 || v.outputs.is_none();
+            let mut problems = v.problems.clone();
+            let mut renamed = 0;
+            let entries = read_entries(&log);
+            let by_seq: std::collections::HashMap<u64, &Value> = entries
+                .iter()
+                .filter_map(|e| Some((e["seq"].as_u64()?, e)))
+                .collect();
             if !chain_broken && let Some(outputs) = &v.outputs {
                 for issue in &outputs.problems {
                     if issue.kind == crate::outputs::ProblemKind::Missing
                         && let Some(path) = issue.file.strip_prefix("reports/package/")
                     {
+                        // Looked for under `package`; the folder as given may have another name.
+                        let entry = by_seq.get(&issue.seq).copied();
+                        if let Some(checked) = check_moved(package, path, entry) {
+                            let line = issue.to_string();
+                            problems.retain(|p| *p != line);
+                            match checked {
+                                Ok(()) => renamed += 1,
+                                Err(e) => problems.push(format!("output package/{path}: {e}")),
+                            }
+                            continue;
+                        }
                         let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
                         missing.push(json!({"entry": issue.seq, "name": name}));
                     }
                 }
             }
+            if renamed > 0 {
+                problems.push(format!(
+                    "the package is not in the collection's folder `package`: {renamed} recorded files were found unchanged in {}",
+                    package.display()
+                ));
+            }
             l.state = if chain_broken {
-                LogState::Broken(if v.problems.is_empty() {
+                LogState::Broken(if problems.is_empty() {
                     vec!["the collection audit chain does not verify".into()]
                 } else {
-                    v.problems.clone()
+                    problems
                 })
-            } else if v.problems.is_empty() {
+            } else if problems.is_empty() {
                 LogState::Intact
             } else {
-                LogState::Problems(v.problems.clone())
+                LogState::Problems(problems)
             };
         }
     }
@@ -201,7 +329,6 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
         l.run_id = text(&first["run_id"]).or(l.run_id);
     }
     if l.state.digests_usable() {
-        let run_dir = package.parent().unwrap_or(package);
         for e in read_entries(&log) {
             if e["action"] != "output_written" {
                 continue;
@@ -212,10 +339,8 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
             let Some(rel) = file.strip_prefix("package/") else {
                 continue;
             };
-            let mut p = run_dir.join("package");
-            for part in rel.split('/') {
-                p.push(part);
-            }
+            // From the folder as it was given: it may have been renamed, or typed in another case.
+            let p = below(package, rel);
             let digests: BTreeMap<String, String> = e["details"]["hashes"]
                 .as_object()
                 .map(|m| {
@@ -264,12 +389,16 @@ pub fn details(l: &PackageLink, t: Tally) -> Value {
             "audit_head": l.head.as_ref().map(|h| h.1.clone()),
             "timestamps": l.timestamps,
         },
-        "verification": l.state.key(),
+        // A problem of the collection's log says more than a manifest of another version.
+        "verification": match (&l.unknown_format, &l.state) {
+            (Some(_), LogState::Intact | LogState::Missing(_)) => "unknown_format",
+            (_, state) => state.key(),
+        },
         "problems": match &l.state {
             LogState::Problems(p) | LogState::Broken(p) => p.clone(),
             LogState::Missing(m) => vec![m.clone()],
             LogState::Intact => vec![],
-        },
+        }.into_iter().chain(l.unknown_format.clone()).collect::<Vec<_>>(),
         "items": {"matched": t.matched, "mismatched": t.mismatched, "not_in_collection": t.not_in_collection,
                   "unverified": t.unverified},
     })
@@ -284,9 +413,29 @@ pub enum ItemCheck {
     Unverified,
 }
 
-/// Compares an item under `l.package` with the digests its collection recorded. Returns the check and, unless it
-/// matched, the finding to add to the item.
+/// Compares an item under `l.package` with the digests its collection recorded. Returns the check and the finding to
+/// add to the item: what is wrong with it or with the collection's log, else that the package has an unknown format.
 pub fn check_item(
+    l: &PackageLink,
+    path: &Path,
+    hashes: &[(HashAlgo, String)],
+) -> (ItemCheck, Option<Finding>) {
+    let (check, finding) = compare_item(l, path, hashes);
+    let Some(why) = &l.unknown_format else {
+        return (check, finding);
+    };
+    let reason = match &l.state {
+        LogState::Missing(m) => format!("{why}; {m}"),
+        _ => why.clone(),
+    };
+    let unknown = Finding::new(COLLECTION_FORMAT_UNKNOWN, Severity::Medium).with("reason", reason);
+    match &l.state {
+        LogState::Missing(_) => (check, Some(unknown)),
+        _ => (check, finding.or(Some(unknown))),
+    }
+}
+
+fn compare_item(
     l: &PackageLink,
     path: &Path,
     hashes: &[(HashAlgo, String)],
@@ -368,6 +517,11 @@ mod tests {
     /// `<out>/reports/<RUN>/package` with two files and a manifest, and the collection's audit log at
     /// `<out>/logs/<RUN>/audit.jsonl` recording their digests, as RV Triage writes them.
     fn package(out: &Path) -> PathBuf {
+        let manifest = json!({"format": MANIFEST_FORMAT, "collected": []});
+        package_with(out, &serde_json::to_vec_pretty(&manifest).unwrap())
+    }
+
+    fn package_with(out: &Path, manifest: &[u8]) -> PathBuf {
         let run_id = "20261117T100000Z-c0ffee";
         let pkg = out.join("reports").join(run_id).join("package");
         let files = [
@@ -380,7 +534,6 @@ mod tests {
                 b"MAM\x04synthetic",
             ),
         ];
-        let manifest = json!({"format": MANIFEST_FORMAT, "collected": []});
         let mut log =
             crate::audit::AuditLog::create(&out.join("logs").join(run_id), run_id, "tester")
                 .unwrap();
@@ -394,10 +547,7 @@ mod tests {
             .iter()
             .map(|(p, b)| (p.to_string(), b.to_vec()))
             .collect();
-        all.push((
-            "manifest.json".into(),
-            serde_json::to_vec_pretty(&manifest).unwrap(),
-        ));
+        all.push(("manifest.json".into(), manifest.to_vec()));
         for (rel, bytes) in &all {
             let p = rel.split('/').fold(pkg.clone(), |p, part| p.join(part));
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -607,6 +757,78 @@ mod tests {
         assert_eq!(s.high, 0);
     }
 
+    fn count(s: &crate::RunSummary, code: &str) -> usize {
+        codes(s).iter().filter(|c| *c == code).count()
+    }
+
+    const LATER: &[u8] = br#"{"format":"rakvor.triage-manifest/2"}"#;
+
+    /// A package of a later RV Triage, or with a manifest that cannot be read, is said to be one, and its files are
+    /// still compared with the collection's log.
+    #[test]
+    fn a_package_of_an_unknown_format_is_named_and_compared() {
+        for (manifest, reason) in [
+            (LATER, "triage-manifest/2"),
+            (&br#"{"format":"rakvor.tri"#[..], "cannot be read"),
+            (&b"{}"[..], "manifest format null"),
+        ] {
+            let t = tempfile::tempdir().unwrap();
+            let pkg = package_with(&t.path().join("usb"), manifest);
+            let (s, e) = intake(&pkg, &t.path().join("out"));
+            let l = linked(&e);
+            assert_eq!(l.len(), 1, "{reason}");
+            assert_eq!(l[0]["verification"], "unknown_format");
+            assert!(l[0]["problems"][0].as_str().unwrap().contains(reason));
+            assert_eq!(l[0]["items"]["matched"], 3, "{}", l[0]);
+            assert_eq!((count(&s, COLLECTION_FORMAT_UNKNOWN), s.high), (3, 0));
+        }
+    }
+
+    /// Changing the manifest, or deleting it, does not turn off the other checks.
+    #[test]
+    fn an_unknown_format_hides_no_other_problem() {
+        let t = tempfile::tempdir().unwrap();
+        // The manifest edited after the collection: a high finding on it.
+        let pkg = package(&t.path().join("usb1"));
+        std::fs::write(pkg.join("manifest.json"), LATER).unwrap();
+        let (s, e) = intake(&pkg, &t.path().join("out1"));
+        assert_eq!(linked(&e)[0]["verification"], "problems");
+        assert_eq!(count(&s, COLLECTION_DIGEST_MISMATCH), 1);
+        assert_eq!(count(&s, COLLECTION_FORMAT_UNKNOWN), 2);
+
+        // The manifest deleted: named as missing, the rest compared.
+        std::fs::remove_file(pkg.join("manifest.json")).unwrap();
+        let (_, e) = intake(&pkg, &t.path().join("out2"));
+        let l = linked(&e);
+        assert_eq!(l[0]["missing_outputs"][0]["name"], "manifest.json");
+        assert_eq!(l[0]["items"]["matched"], 2);
+
+        // A file edited in a package of a later format.
+        let pkg = package_with(&t.path().join("usb3"), LATER);
+        std::fs::write(
+            pkg.join("artifacts/prefetch/Windows/Prefetch/A.pf"),
+            b"edited",
+        )
+        .unwrap();
+        let (s, _) = intake(&pkg, &t.path().join("out3"));
+        assert_eq!(count(&s, COLLECTION_DIGEST_MISMATCH), 1);
+        assert!(s.high >= 1);
+
+        // Its log edited.
+        let log = collection_log(&pkg).unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        std::fs::write(&log, text.replacen("tester", "mallory", 1)).unwrap();
+        let (s, e) = intake(&pkg, &t.path().join("out4"));
+        assert_eq!(linked(&e)[0]["verification"], "chain_broken");
+        assert_eq!(count(&s, COLLECTION_LOG_UNVERIFIED), 3);
+
+        // Its log not copied: the unknown format is named, with the reason why nothing was compared.
+        std::fs::remove_file(&log).unwrap();
+        let (s, e) = intake(&pkg, &t.path().join("out5"));
+        assert_eq!(linked(&e)[0]["items"]["unverified"], 3);
+        assert_eq!(count(&s, COLLECTION_FORMAT_UNKNOWN), 3);
+    }
+
     #[test]
     fn an_ordinary_folder_has_no_collection_link() {
         let t = tempfile::tempdir().unwrap();
@@ -618,6 +840,91 @@ mod tests {
         assert!(detect(&[ev]).is_empty());
     }
 
+    /// The reports of a tool's own run have a log at the same place; they are no RV Triage package.
+    #[test]
+    fn the_reports_of_another_tool_are_no_package() {
+        let t = tempfile::tempdir().unwrap();
+        let ev = t.path().join("a.txt");
+        std::fs::write(&ev, "a").unwrap();
+        let (s, _) = intake(&ev, &t.path().join("out"));
+        let items = s.report_dir.join("items");
+        assert!(collection_log(&items).is_some_and(|l| l.is_file()));
+        assert!(detect(std::slice::from_ref(&items)).is_empty());
+        // A package under another folder name is still one, with its manifest gone.
+        let pkg = package(&t.path().join("usb"));
+        let renamed = pkg.with_file_name("copy");
+        std::fs::rename(&pkg, &renamed).unwrap();
+        std::fs::remove_file(renamed.join("manifest.json")).unwrap();
+        assert_eq!(detect(std::slice::from_ref(&renamed)).len(), 1);
+        // Also when the start of the collection log is damaged.
+        let log = collection_log(&renamed).unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        std::fs::write(&log, &text[1..]).unwrap();
+        assert_eq!(detect(std::slice::from_ref(&renamed)).len(), 1);
+        std::fs::write(&log, &text).unwrap();
+        // The collection's own reports are no package while the package is beside them.
+        let own = renamed.with_file_name("items");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::rename(&renamed, &pkg).unwrap();
+        assert!(detect(std::slice::from_ref(&own)).is_empty());
+    }
+
+    /// Renaming the package folder does not hide an edited file.
+    #[test]
+    fn a_renamed_package_is_still_compared() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        for (n, name) in ["package-copy", "PACKAGE"].iter().enumerate() {
+            let renamed = pkg.with_file_name(name);
+            std::fs::rename(&pkg, &renamed).unwrap();
+            let edited = renamed.join("artifacts/prefetch/Windows/Prefetch/A.pf");
+            std::fs::write(edited, b"edited").unwrap();
+            let (s, e) = intake(&renamed, &t.path().join(format!("out{n}")));
+            let l = linked(&e);
+            assert_eq!(l[0]["items"]["matched"], 2, "{name}: {}", l[0]);
+            assert_eq!(l[0]["items"]["mismatched"], 1, "{name}");
+            assert_eq!(count(&s, COLLECTION_DIGEST_MISMATCH), 1, "{name}");
+            // Found and compared, so not reported as missing.
+            assert_eq!(l[0]["missing_outputs"], json!([]), "{name}: {}", l[0]);
+            let told = l[0].to_string().contains("not in the collection's folder");
+            assert_eq!(told, !pkg.is_dir(), "{name}: {}", l[0]);
+            std::fs::rename(&renamed, &pkg).unwrap();
+        }
+    }
+
+    /// Every recorded file of a renamed package is read, also one that is no item of the run, and no link counts.
+    #[test]
+    fn an_edit_in_a_renamed_package_is_named_without_a_scan() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        let renamed = pkg.with_file_name("package-copy");
+        std::fs::rename(&pkg, &renamed).unwrap();
+        let problems = || match link(&renamed).state {
+            LogState::Problems(p) => p,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(problems().len(), 1, "{:?}", problems());
+        let edited = renamed.join("artifacts/prefetch/Windows/Prefetch/A.pf");
+        let original = std::fs::read(&edited).unwrap();
+        std::fs::write(&edited, b"edited").unwrap();
+        let p = problems();
+        assert!(
+            p.iter()
+                .any(|l| l.contains("A.pf") && l.contains("edited or replaced")),
+            "{p:?}"
+        );
+        std::fs::write(&edited, original).unwrap();
+        let elsewhere = t.path().join("elsewhere");
+        std::fs::rename(renamed.join("artifacts"), &elsewhere).unwrap();
+        crate::casepath::tests::link_dir(&elsewhere, &renamed.join("artifacts"));
+        let p = problems();
+        assert!(
+            p.iter()
+                .any(|l| l.contains("A.pf") && l.contains("is a link")),
+            "{p:?}"
+        );
+    }
+
     #[test]
     fn collection_log_location_follows_the_standard_layout() {
         let p = Path::new("/x/out/reports/RUN-1/package");
@@ -625,6 +932,7 @@ mod tests {
             collection_log(p),
             Some(PathBuf::from("/x/out/logs/RUN-1/audit.jsonl"))
         );
+        assert!(collection_log(Path::new("/x/out/Reports/RUN-1/package")).is_some());
         assert_eq!(collection_log(Path::new("/x/elsewhere/package")), None);
     }
 }
