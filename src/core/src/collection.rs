@@ -180,6 +180,42 @@ fn below(folder: &Path, rel: &str) -> PathBuf {
         .fold(folder.to_path_buf(), |p, part| p.join(part))
 }
 
+/// A file that the collection recorded, looked for in the folder as given instead of `package`: None when it is not
+/// there, else whether it is the recorded one. Every file is read: not all of them need be items of this run.
+fn check_moved(package: &Path, rel: &str, entry: Option<&Value>) -> Option<Result<(), String>> {
+    let path = match crate::casepath::without_links(package, rel) {
+        Ok(p) if p.is_file() => p,
+        Ok(_) => return None,
+        Err(e) => return Some(Err(e)),
+    };
+    let hashes = entry.and_then(|e| e["details"]["hashes"].as_object());
+    let recorded: Vec<(HashAlgo, String)> = hashes
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| Some((HashAlgo::parse(k)?, v.as_str()?.to_ascii_lowercase())))
+        .collect();
+    if recorded.is_empty() {
+        return Some(Err("no digest recorded, not compared".into()));
+    }
+    // At most two algorithms per read.
+    for pair in recorded.chunks(2) {
+        let algos: Vec<HashAlgo> = pair.iter().map(|(a, _)| *a).collect();
+        let now = std::fs::File::open(&path)
+            .and_then(|f| crate::hash::hash_reader(f, &algos, |_| true))
+            .map(|o| o.map(|o| o.digests).unwrap_or_default());
+        match now {
+            Err(e) => return Some(Err(format!("cannot be read ({e})"))),
+            Ok(d) if d == pair => {}
+            Ok(_) => {
+                return Some(Err(
+                    "differs from the collection's log: edited or replaced".into()
+                ));
+            }
+        }
+    }
+    Some(Ok(()))
+}
+
 fn read_entries(path: &Path) -> Vec<Value> {
     std::fs::read_to_string(path)
         .unwrap_or_default()
@@ -238,16 +274,25 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
             let chain_broken = v.entries == 0 || v.outputs.is_none();
             let mut problems = v.problems.clone();
             let mut renamed = 0;
+            let entries = read_entries(&log);
+            let by_seq: std::collections::HashMap<u64, &Value> = entries
+                .iter()
+                .filter_map(|e| Some((e["seq"].as_u64()?, e)))
+                .collect();
             if !chain_broken && let Some(outputs) = &v.outputs {
                 for issue in &outputs.problems {
                     if issue.kind == crate::outputs::ProblemKind::Missing
                         && let Some(path) = issue.file.strip_prefix("reports/package/")
                     {
                         // Looked for under `package`; the folder as given may have another name.
-                        if below(package, path).is_file() {
+                        let entry = by_seq.get(&issue.seq).copied();
+                        if let Some(checked) = check_moved(package, path, entry) {
                             let line = issue.to_string();
                             problems.retain(|p| *p != line);
-                            renamed += 1;
+                            match checked {
+                                Ok(()) => renamed += 1,
+                                Err(e) => problems.push(format!("output package/{path}: {e}")),
+                            }
                             continue;
                         }
                         let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
@@ -257,7 +302,7 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
             }
             if renamed > 0 {
                 problems.push(format!(
-                    "the package folder was renamed after the collection: {renamed} recorded files are in {}",
+                    "the package is not in the collection's folder `package`: {renamed} recorded files were found unchanged in {}",
                     package.display()
                 ));
             }
@@ -841,12 +886,43 @@ mod tests {
             assert_eq!(count(&s, COLLECTION_DIGEST_MISMATCH), 1, "{name}");
             // Found and compared, so not reported as missing.
             assert_eq!(l[0]["missing_outputs"], json!([]), "{name}: {}", l[0]);
-            let told = l[0]
-                .to_string()
-                .contains("was renamed after the collection");
+            let told = l[0].to_string().contains("not in the collection's folder");
             assert_eq!(told, !pkg.is_dir(), "{name}: {}", l[0]);
             std::fs::rename(&renamed, &pkg).unwrap();
         }
+    }
+
+    /// Every recorded file of a renamed package is read, also one that is no item of the run, and no link counts.
+    #[test]
+    fn an_edit_in_a_renamed_package_is_named_without_a_scan() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        let renamed = pkg.with_file_name("package-copy");
+        std::fs::rename(&pkg, &renamed).unwrap();
+        let problems = || match link(&renamed).state {
+            LogState::Problems(p) => p,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(problems().len(), 1, "{:?}", problems());
+        let edited = renamed.join("artifacts/prefetch/Windows/Prefetch/A.pf");
+        let original = std::fs::read(&edited).unwrap();
+        std::fs::write(&edited, b"edited").unwrap();
+        let p = problems();
+        assert!(
+            p.iter()
+                .any(|l| l.contains("A.pf") && l.contains("edited or replaced")),
+            "{p:?}"
+        );
+        std::fs::write(&edited, original).unwrap();
+        let elsewhere = t.path().join("elsewhere");
+        std::fs::rename(renamed.join("artifacts"), &elsewhere).unwrap();
+        crate::casepath::tests::link_dir(&elsewhere, &renamed.join("artifacts"));
+        let p = problems();
+        assert!(
+            p.iter()
+                .any(|l| l.contains("A.pf") && l.contains("is a link")),
+            "{p:?}"
+        );
     }
 
     #[test]
