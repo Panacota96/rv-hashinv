@@ -80,8 +80,13 @@ impl AuditLog {
         })
     }
 
-    /// Re-opens an intact log to append later actions (e.g. a delayed timestamp).
+    /// Re-opens an intact log to append later actions (e.g. a delayed timestamp). A log file that is a link is
+    /// refused: the entry would be written to another file.
     pub fn resume(dir: &Path, actor: &str) -> Result<AuditLog, String> {
+        for name in ["audit.jsonl", "audit.log"] {
+            crate::casepath::without_links(dir, name)
+                .map_err(|e| format!("refusing to append to the audit log: {e}"))?;
+        }
         let path = dir.join("audit.jsonl");
         let n = verify(&path)
             .map_err(|p| format!("refusing to append to a broken audit log: {}", p[0]))?;
@@ -276,6 +281,24 @@ mod tests {
     fn intact_log_verifies() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(verify(&sample(d.path())), Ok(3));
+    }
+
+    #[test]
+    fn a_log_that_is_a_link_is_not_appended_to() {
+        for name in ["audit.jsonl", "audit.log"] {
+            let d = tempfile::tempdir().unwrap();
+            let logs = d.path().join("logs");
+            sample(&logs);
+            let target = d.path().join("elsewhere");
+            std::fs::rename(logs.join(name), &target).unwrap();
+            if !crate::casepath::tests::link_file(&target, &logs.join(name)) {
+                return; // Windows without the right to make links
+            }
+            let before = std::fs::read(&target).unwrap();
+            let e = AuditLog::resume(&logs, "tester").err().unwrap();
+            assert!(e.contains(name) && e.contains("link"), "{e}");
+            assert_eq!(std::fs::read(&target).unwrap(), before);
+        }
     }
 
     #[test]

@@ -90,6 +90,9 @@ pub struct PackageLink {
 
 /// Why this version cannot read this manifest; None when it can.
 fn unknown_format(manifest: &[u8]) -> Option<String> {
+    if manifest.is_empty() {
+        return Some("manifest.json is missing or empty".into());
+    }
     match serde_json::from_slice::<Value>(manifest) {
         Ok(m) if m["format"] == MANIFEST_FORMAT => None,
         Ok(m) => Some(format!(
@@ -102,6 +105,8 @@ fn unknown_format(manifest: &[u8]) -> Option<String> {
 
 /// Input folders that are RV Triage packages: a `manifest.json` of [`MANIFEST_FAMILY`] directly inside, or a folder
 /// that has a collection log at the place where RV Triage writes it, whatever its manifest says.
+/// The reports of any other Rakvor tool have a log at that place too: the folder is named `package`, or RV Triage
+/// wrote the log.
 pub fn detect(inputs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = inputs
         .iter()
@@ -112,7 +117,7 @@ pub fn detect(inputs: &[PathBuf]) -> Vec<PathBuf> {
                 .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
                 .and_then(|m| m["format"].as_str().map(String::from));
             format.is_some_and(|f| f.starts_with(MANIFEST_FAMILY))
-                || collection_log(&crate::case::normalize(p)).is_some_and(|l| l.is_file())
+                || has_collection_log(&crate::case::normalize(p))
         })
         .map(|p| crate::case::normalize(p))
         .collect();
@@ -135,6 +140,18 @@ pub fn collection_log(package: &Path) -> Option<PathBuf> {
             .join(run.file_name()?)
             .join("audit.jsonl"),
     )
+}
+
+fn has_collection_log(folder: &Path) -> bool {
+    let Some(log) = collection_log(folder).filter(|l| l.is_file()) else {
+        return false;
+    };
+    folder
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("package"))
+        || read_entries(&log)
+            .first()
+            .is_some_and(|e| e["details"]["tool"] == "rv-triage")
 }
 
 fn read_entries(path: &Path) -> Vec<Value> {
@@ -224,7 +241,6 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
         l.run_id = text(&first["run_id"]).or(l.run_id);
     }
     if l.state.digests_usable() {
-        let run_dir = package.parent().unwrap_or(package);
         for e in read_entries(&log) {
             if e["action"] != "output_written" {
                 continue;
@@ -235,7 +251,8 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
             let Some(rel) = file.strip_prefix("package/") else {
                 continue;
             };
-            let mut p = run_dir.join("package");
+            // From the folder as it was given: it may have been renamed, or typed in another case.
+            let mut p = package.to_path_buf();
             for part in rel.split('/') {
                 p.push(part);
             }
@@ -736,6 +753,43 @@ mod tests {
         let (_, e) = intake(&ev, &t.path().join("out"));
         assert!(linked(&e).is_empty());
         assert!(detect(&[ev]).is_empty());
+    }
+
+    /// The reports of a tool's own run have a log at the same place; they are no RV Triage package.
+    #[test]
+    fn the_reports_of_another_tool_are_no_package() {
+        let t = tempfile::tempdir().unwrap();
+        let ev = t.path().join("a.txt");
+        std::fs::write(&ev, "a").unwrap();
+        let (s, _) = intake(&ev, &t.path().join("out"));
+        let items = s.report_dir.join("items");
+        assert!(collection_log(&items).is_some_and(|l| l.is_file()));
+        assert!(detect(std::slice::from_ref(&items)).is_empty());
+        // A package under another folder name is still one, with its manifest gone.
+        let pkg = package(&t.path().join("usb"));
+        let renamed = pkg.with_file_name("copy");
+        std::fs::rename(&pkg, &renamed).unwrap();
+        std::fs::remove_file(renamed.join("manifest.json")).unwrap();
+        assert_eq!(detect(std::slice::from_ref(&renamed)).len(), 1);
+    }
+
+    /// Renaming the package folder does not hide an edited file.
+    #[test]
+    fn a_renamed_package_is_still_compared() {
+        let t = tempfile::tempdir().unwrap();
+        let pkg = package(&t.path().join("usb"));
+        for (n, name) in ["package-copy", "PACKAGE"].iter().enumerate() {
+            let renamed = pkg.with_file_name(name);
+            std::fs::rename(&pkg, &renamed).unwrap();
+            let edited = renamed.join("artifacts/prefetch/Windows/Prefetch/A.pf");
+            std::fs::write(edited, b"edited").unwrap();
+            let (s, e) = intake(&renamed, &t.path().join(format!("out{n}")));
+            let l = linked(&e);
+            assert_eq!(l[0]["items"]["matched"], 2, "{name}: {}", l[0]);
+            assert_eq!(l[0]["items"]["mismatched"], 1, "{name}");
+            assert_eq!(count(&s, COLLECTION_DIGEST_MISMATCH), 1, "{name}");
+            std::fs::rename(&renamed, &pkg).unwrap();
+        }
     }
 
     #[test]
