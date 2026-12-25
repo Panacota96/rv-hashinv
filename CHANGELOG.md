@@ -5,6 +5,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Entries are generated from
 [Conventional Commits](https://www.conventionalcommits.org/) by release-please and reviewed by a human.
 
+## [0.7.2](https://github.com/Panacota96/rv-hashinv/compare/v0.7.1...v0.7.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **core:** also refuse linked log and report folders inside the evidence ([#58](https://github.com/Panacota96/rv-hashinv/issues/58)) ([750c61d](https://github.com/Panacota96/rv-hashinv/commit/750c61d4dec887c100c4d1aa756898d7d778e99b))
+* **core:** follow links after a missing folder in the output path ([#59](https://github.com/Panacota96/rv-hashinv/issues/59)) ([845ec94](https://github.com/Panacota96/rv-hashinv/commit/845ec94039df7fa617c7ff8a805a51977c1fa8fe))
+* **gui:** end the audit log when the window closes during a run ([#54](https://github.com/Panacota96/rv-hashinv/issues/54)) ([83dd80d](https://github.com/Panacota96/rv-hashinv/commit/83dd80df886955e339963ac44e28f89b46a2fd50))
+* **gui:** show what was found and never write into the evidence ([#55](https://github.com/Panacota96/rv-hashinv/issues/55)) ([7f67a94](https://github.com/Panacota96/rv-hashinv/commit/7f67a941d9e628abe0ce8b41bb2feeea88b9a4f5))
+* name an RV Triage package of an unknown format ([#61](https://github.com/Panacota96/rv-hashinv/issues/61)) ([697c778](https://github.com/Panacota96/rv-hashinv/commit/697c7787d86766dae2549961d257b3fe9b5ebf1a))
+* stricter case-folder checks ([#60](https://github.com/Panacota96/rv-hashinv/issues/60)) ([35e2ca1](https://github.com/Panacota96/rv-hashinv/commit/35e2ca12a0b8de5f8f95c30ac3067d4064183701))
+
 ## [0.7.1](https://github.com/Panacota96/rv-hashinv/compare/v0.7.0...v0.7.1) (2026-12-23)
 
 
