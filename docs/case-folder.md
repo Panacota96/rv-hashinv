@@ -162,8 +162,9 @@ flowchart LR
 Without the collection's `logs/` folder (a package copied on its own) the files are still registered, each with
 `COLLECTION_LOG_UNVERIFIED` (medium): copy the whole collection output folder to keep the link. A package whose
 manifest has a format that this version does not know is named too (`COLLECTION_FORMAT_UNKNOWN`, medium); its files are
-still compared with the collection's log. Without that log **and** without a manifest of RV Triage nothing identifies
-the folder as a package: its files are registered as ordinary files.
+still compared with the collection's log, also when the package folder was renamed (the log entry says so). Without that
+log **and** without a manifest of RV Triage nothing identifies the folder as a package: its files are registered as
+ordinary files.
 
 ## Safety rules
 

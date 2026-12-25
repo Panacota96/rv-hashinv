@@ -89,10 +89,15 @@ pub struct PackageLink {
 }
 
 /// Why this version cannot read this manifest; None when it can.
-fn unknown_format(manifest: &[u8]) -> Option<String> {
-    if manifest.is_empty() {
-        return Some("manifest.json is missing or empty".into());
-    }
+fn unknown_format(manifest: &std::io::Result<Vec<u8>>) -> Option<String> {
+    let manifest = match manifest {
+        Ok(b) if b.is_empty() => return Some("manifest.json is empty".into()),
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Some("manifest.json is missing".into());
+        }
+        Err(e) => return Some(format!("manifest.json cannot be read: {e}")),
+    };
     match serde_json::from_slice::<Value>(manifest) {
         Ok(m) if m["format"] == MANIFEST_FORMAT => None,
         Ok(m) => Some(format!(
@@ -130,7 +135,8 @@ pub fn detect(inputs: &[PathBuf]) -> Vec<PathBuf> {
 pub fn collection_log(package: &Path) -> Option<PathBuf> {
     let run = package.parent()?;
     let reports = run.parent()?;
-    if reports.file_name()? != "reports" {
+    // Windows: the path may be typed in another case.
+    if !reports.file_name()?.eq_ignore_ascii_case("reports") {
         return None;
     }
     Some(
@@ -146,12 +152,32 @@ fn has_collection_log(folder: &Path) -> bool {
     let Some(log) = collection_log(folder).filter(|l| l.is_file()) else {
         return false;
     };
-    folder
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("package"))
-        || read_entries(&log)
-            .first()
-            .is_some_and(|e| e["details"]["tool"] == "rv-triage")
+    let named = |name: &str| {
+        folder
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    if named("package") {
+        return true;
+    }
+    // The reports of the collection itself are beside its package.
+    if named("items") && folder.with_file_name("package").is_dir() {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(&log) else {
+        return true; // named, with the reason: the log cannot be checked
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    match serde_json::from_str::<Value>(text.lines().next().unwrap_or_default()) {
+        Ok(first) => first["details"]["tool"] == "rv-triage",
+        Err(_) => text.contains("rv-triage"), // damaged at the start
+    }
+}
+
+/// `rel` (with `/`) below `folder`.
+fn below(folder: &Path, rel: &str) -> PathBuf {
+    rel.split('/')
+        .fold(folder.to_path_buf(), |p, part| p.join(part))
 }
 
 fn read_entries(path: &Path) -> Vec<Value> {
@@ -171,7 +197,9 @@ pub fn link(package: &Path) -> PackageLink {
 /// Keep the public PackageLink API stable. Capture typed issues in the same verification pass.
 pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
     let mut missing = Vec::new();
-    let manifest_bytes = std::fs::read(package.join("manifest.json")).unwrap_or_default();
+    let manifest_read = std::fs::read(package.join("manifest.json"));
+    let unknown_format = unknown_format(&manifest_read);
+    let manifest_bytes = manifest_read.unwrap_or_default();
     let manifest: Value = serde_json::from_slice(&manifest_bytes).unwrap_or(Value::Null);
     let manifest_sha256 = crate::hash::hash_bytes(&manifest_bytes, HashAlgo::Sha256);
     let log = collection_log(package).unwrap_or_else(|| package.join("..").join("audit.jsonl"));
@@ -181,7 +209,7 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
         manifest,
         log: log.clone(),
         state: LogState::Missing(String::new()),
-        unknown_format: unknown_format(&manifest_bytes),
+        unknown_format,
         head: None,
         timestamps: vec![],
         tool: None,
@@ -208,26 +236,41 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
         Ok(v) => {
             l.timestamps = v.timestamps.clone();
             let chain_broken = v.entries == 0 || v.outputs.is_none();
+            let mut problems = v.problems.clone();
+            let mut renamed = 0;
             if !chain_broken && let Some(outputs) = &v.outputs {
                 for issue in &outputs.problems {
                     if issue.kind == crate::outputs::ProblemKind::Missing
                         && let Some(path) = issue.file.strip_prefix("reports/package/")
                     {
+                        // Looked for under `package`; the folder as given may have another name.
+                        if below(package, path).is_file() {
+                            let line = issue.to_string();
+                            problems.retain(|p| *p != line);
+                            renamed += 1;
+                            continue;
+                        }
                         let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
                         missing.push(json!({"entry": issue.seq, "name": name}));
                     }
                 }
             }
+            if renamed > 0 {
+                problems.push(format!(
+                    "the package folder was renamed after the collection: {renamed} recorded files are in {}",
+                    package.display()
+                ));
+            }
             l.state = if chain_broken {
-                LogState::Broken(if v.problems.is_empty() {
+                LogState::Broken(if problems.is_empty() {
                     vec!["the collection audit chain does not verify".into()]
                 } else {
-                    v.problems.clone()
+                    problems
                 })
-            } else if v.problems.is_empty() {
+            } else if problems.is_empty() {
                 LogState::Intact
             } else {
-                LogState::Problems(v.problems.clone())
+                LogState::Problems(problems)
             };
         }
     }
@@ -252,10 +295,7 @@ pub(crate) fn link_with_missing(package: &Path) -> (PackageLink, Vec<Value>) {
                 continue;
             };
             // From the folder as it was given: it may have been renamed, or typed in another case.
-            let mut p = package.to_path_buf();
-            for part in rel.split('/') {
-                p.push(part);
-            }
+            let p = below(package, rel);
             let digests: BTreeMap<String, String> = e["details"]["hashes"]
                 .as_object()
                 .map(|m| {
@@ -771,6 +811,17 @@ mod tests {
         std::fs::rename(&pkg, &renamed).unwrap();
         std::fs::remove_file(renamed.join("manifest.json")).unwrap();
         assert_eq!(detect(std::slice::from_ref(&renamed)).len(), 1);
+        // Also when the start of the collection log is damaged.
+        let log = collection_log(&renamed).unwrap();
+        let text = std::fs::read_to_string(&log).unwrap();
+        std::fs::write(&log, &text[1..]).unwrap();
+        assert_eq!(detect(std::slice::from_ref(&renamed)).len(), 1);
+        std::fs::write(&log, &text).unwrap();
+        // The collection's own reports are no package while the package is beside them.
+        let own = renamed.with_file_name("items");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::rename(&renamed, &pkg).unwrap();
+        assert!(detect(std::slice::from_ref(&own)).is_empty());
     }
 
     /// Renaming the package folder does not hide an edited file.
@@ -788,6 +839,12 @@ mod tests {
             assert_eq!(l[0]["items"]["matched"], 2, "{name}: {}", l[0]);
             assert_eq!(l[0]["items"]["mismatched"], 1, "{name}");
             assert_eq!(count(&s, COLLECTION_DIGEST_MISMATCH), 1, "{name}");
+            // Found and compared, so not reported as missing.
+            assert_eq!(l[0]["missing_outputs"], json!([]), "{name}: {}", l[0]);
+            let told = l[0]
+                .to_string()
+                .contains("was renamed after the collection");
+            assert_eq!(told, !pkg.is_dir(), "{name}: {}", l[0]);
             std::fs::rename(&renamed, &pkg).unwrap();
         }
     }
@@ -799,6 +856,7 @@ mod tests {
             collection_log(p),
             Some(PathBuf::from("/x/out/logs/RUN-1/audit.jsonl"))
         );
+        assert!(collection_log(Path::new("/x/out/Reports/RUN-1/package")).is_some());
         assert_eq!(collection_log(Path::new("/x/elsewhere/package")), None);
     }
 }
