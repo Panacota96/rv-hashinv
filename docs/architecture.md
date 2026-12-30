@@ -14,6 +14,7 @@ flowchart TB
         RUN["run.rs<br/>pipeline"]
         IN["input.rs"]
         H["hash.rs"]
+        COL["collection.rs<br/>Triage package link"]
         AN["analyzer.rs<br/>(domain logic)"]
         AU["audit.rs"]
         CA["case.rs<br/>case folder"]
@@ -24,10 +25,30 @@ flowchart TB
     GUI -- "RunConfig (+ UI actions)" --> RUN
     RUN -- "Event stream" --> CLI
     RUN -- "Event stream (mpsc)" --> GUI
-    RUN --> IN & H & AN & AU & REP & CA
+    RUN --> IN & H & COL & AN & AU & REP & CA
     CA --> AU
     REP --> I18N
 ```
+
+## Developer walkthrough
+
+[Core API](../src/core/src/lib.rs) · [Reading run records](theory.md#how-to-interpret-a-run-record)
+
+**What happens when someone copies only the package?**
+
+A local hash needs a recorded acquisition value for comparison. A missing collection log removes that reference point.
+
+Read [B2 Pipeline and reads of the evidence](theory.md#b2-pipeline-and-reads-of-the-evidence) and inspect [collection.rs](../src/core/src/collection.rs).
+Before running the test, predict which result the caller should surface and which conclusion would
+require more evidence. From the repository root, after [setting up the build](development.md), run
+
+```sh
+cargo test --locked -p rv-hashinv-core --lib a_package_copied_without_its_logs_is_unverified
+```
+
+Expect one matching test to pass. A run with zero matching tests leaves this example unchecked.
+
+The copied package yields three unverified items and zero high findings. Check the medium findings before drawing conclusions about continuity.
 
 ## Modules
 
@@ -35,6 +56,7 @@ flowchart TB
 | --- | --- | --- |
 | `input.rs` | Files, folders, list files → sorted, de-duplicated, absolute paths. Symlinks not followed. | No |
 | `hash.rs` | One read loop (1 MiB chunks) feeding 1–2 digests; known-answer self-test. | No |
+| [collection.rs](../src/core/src/collection.rs) | Match hashed items to collection records before case registration. See [the comparison rules](theory.md#connecting-an-intake-to-an-rv-triage-collection). | Intake only |
 | `analyzer.rs` | Signature detection and per-item findings. | **Yes — this is the domain logic** |
 | `audit.rs` | Append-only hash-chained `audit.jsonl` + `audit.log`; `verify`. | No |
 | `case.rs` | Shared case folder: `case.json`, hash-chained `case-log.jsonl` under a lock, evidence registry, `verify_case`. Role = `CASE_ROLE` (intake here, analysis in scaffolded tools). See [case-folder.md](case-folder.md). | No (flip `CASE_ROLE`) |
